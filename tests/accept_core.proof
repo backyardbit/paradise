@@ -20,6 +20,17 @@ def shadow (A : Type) (x : A) (x : A -> A) : A -> A := x
 def shadow_declaration (id : Type) : Type := id
 def primed.name' (A : Type) (x' : A) : A := x'
 
+# Binders inside types and functions, next to variables from outside that have the same type.
+def nested_types (A : Type) (R : A -> A -> Type) (f : (x : A) -> (y : A) -> R x y) : (y : A) -> (x : A) -> R y x := f
+def outer_and_inner (P : Prop) (R : Prop -> Prop -> Type) (f : (Q : Prop) -> R Q P) : (S : Prop) -> R S P := f
+def outer_and_inner_values (A : Type) (a : A) (R : A -> A -> Type) (f : (x : A) -> R x a) (b : A) : (x : A) -> R x a :=
+  fun (y : A) => f y
+def functions_in_types (A : Type) (a : A) (R : (A -> A -> A) -> Type) (r : R (fun (x y : A) => x)) :
+    R (fun (u v : A) => (fun (w : A) => w) u) := r
+def let_in_types (A : Type) (a b : A) (R : A -> Type) (r : R (let c : A := a in b)) : R b := r
+def let_under_binder (A : Type) (a : A) (R : (A -> A) -> Type) (r : R (fun (x : A) => let y : A := x in y)) :
+    R (fun (x : A) => x) := r
+
 # ---- Universes
 
 def type_0 : Type 1 := Type

@@ -1,9 +1,12 @@
 // Paradise runtime. Everything is static, so clang drops whatever a program doesn't use.
 #include <fcntl.h>
+#include <pthread.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -154,6 +157,65 @@ static int64_t pd_run(L_L_u8 argv, L_u8 *out) {
     free(av);
     if (pid < 0 || waitpid(pid, &st, 0) < 0 || !WIFEXITED(st)) return -1;
     return WEXITSTATUS(st);
+}
+
+// The program runs on a large stack of its own, because syntax trees and proofs make for deep recursion.
+// Below it is a stretch of memory that can't be touched. Running into that ends the program the way
+// running out of memory does, instead of crashing it.
+#ifndef PD_STACK
+#define PD_STACK ((size_t)1 << 30)
+#endif
+#define PD_GUARD ((size_t)1 << 20)
+static char *pd_guard;
+static uint8_t pd_signal_stack[1 << 16];
+static int pd_result;
+static int pd_run_main(void);
+
+static void pd_fault(int sig, siginfo_t *info, void *context) {
+    char *at = (char *)info->si_addr;
+    (void)context;
+    if (pd_guard && at >= pd_guard && at < pd_guard + PD_GUARD) pd_die("out of stack\n");
+    // Anything else is a bug in the compiler: let it crash the usual way.
+    signal(sig, SIG_DFL);
+}
+
+static void *pd_thread(void *arg) {
+    stack_t ss = {0}, before;
+    struct sigaction sa;
+    (void)arg;
+    // The handler needs a stack of its own, since it runs when this one is used up.
+    ss.ss_sp = pd_signal_stack;
+    ss.ss_size = sizeof pd_signal_stack;
+    sigaltstack(&ss, &before);
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = pd_fault;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, NULL);
+    sigaction(SIGBUS, &sa, NULL);
+    pd_result = pd_run_main();
+    sigaltstack(&before, NULL);
+    return NULL;
+}
+
+static int pd_start(void) {
+    // Take the biggest stack the system will give, down to the size of an ordinary one.
+    for (size_t size = PD_STACK; size >= ((size_t)8 << 20); size /= 4) {
+        char *p = mmap(NULL, PD_GUARD + size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        pthread_attr_t attr;
+        pthread_t thread;
+        if (p == MAP_FAILED) continue;
+        if (mprotect(p + PD_GUARD, size, PROT_READ | PROT_WRITE) == 0 && pthread_attr_init(&attr) == 0) {
+            pd_guard = p;
+            if (pthread_attr_setstack(&attr, p + PD_GUARD, size) == 0 && pthread_create(&thread, &attr, pd_thread, NULL) == 0) {
+                pthread_join(thread, NULL);
+                return pd_result;
+            }
+            pd_guard = NULL;
+        }
+        munmap(p, PD_GUARD + size);
+    }
+    return pd_run_main();
 }
 
 static int pd_argc;

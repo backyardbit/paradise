@@ -85,8 +85,9 @@ pub fn generate(p: &Program, runtime: &str) -> Res<String> {
     }
     o += &protos;
     o += &bodies;
-    let call = if main.ret == Type::None { "f_main(); pd_flush(); return 0;" } else { "int r = (int)f_main(); pd_flush(); return r;" };
-    o += &format!("int main(int c, char **v) {{ pd_argc = c; pd_argv = v; {} }}\n", call);
+    let call = if main.ret == Type::None { "f_main(); return 0;" } else { "return (int)f_main();" };
+    o += &format!("static int pd_run_main(void) {{ {} }}\n", call);
+    o += "int main(int c, char **v) { pd_argc = c; pd_argv = v; int r = pd_start(); pd_flush(); return r; }\n";
     Ok(o)
 }
 

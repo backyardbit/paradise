@@ -1,0 +1,13 @@
+# Recursion a million calls deep, which needs more stack than a program usually gets.
+# prints: 500000500000
+
+def sum_to(n: int) -> int:
+    requires 0 <= n <= 1000000
+    ensures result == n * (n + 1) // 2
+    decreases n
+    if n == 0:
+        return 0
+    return n + sum_to(n - 1)
+
+def main():
+    print(sum_to(1000000))

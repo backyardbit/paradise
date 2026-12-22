@@ -9,7 +9,7 @@ bad = 0
 
 def check(*files, program=COMPILER):
     r = subprocess.run([program, "check", *files], capture_output=True, text=True,
-                       env=dict(os.environ, ASAN_OPTIONS="detect_leaks=0"))
+                       env=dict(os.environ, ASAN_OPTIONS="detect_leaks=0:exitcode=66"))
     return r.returncode, r.stdout + r.stderr
 
 
@@ -76,5 +76,12 @@ for program, label in [(KERNEL, ""), (SANITIZED, ", with sanitizers")]:
         code, out = check(f, program=program)
         # Only this exact outcome counts. A crash, a timeout or anything else is a failure.
         report(code == 0 and out.startswith("proofs ok: "), os.path.relpath(f, ROOT) + label, out[:3000])
+
+# Damaged proofs, on which the proof checker must agree with the second checker in tests/oracle.py.
+# This is a short run. `python3 tests/fuzz.py --count 100000 --seed N FILE...` is a long one.
+corpus = [f for f in sorted(glob.glob(os.path.join(ROOT, "tests", "accept_*.proof"))) if "deep" not in f]
+for flags, label in [(["--count", "400"], ""), (["--count", "100", "--sanitized", "--kernel", SANITIZED], ", with sanitizers")]:
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "tests", "fuzz.py"), *flags, *corpus], capture_output=True, text=True)
+    report(r.returncode == 0, "fuzzing the proof checker" + label, (r.stdout + r.stderr)[-3000:])
 
 sys.exit(bad > 0)

@@ -76,7 +76,15 @@ A value is a proof when its type is a proposition. That is decided from the head
 
 ## Tests
 
-`tests/accept_*.proof` must pass. In `tests/reject_*.proof`, every line marked `#!` must be rejected with that message, and no other line may be. `tests/run.py` runs both twice, the second time with the address and undefined-behaviour sanitizers, because a memory error or an overflow inside the checker could make it accept something false.
+`python3 tests/run.py` runs all of these except the last, and runs the proof checker twice: as built, and with the address and undefined-behaviour sanitizers, because a memory error or an overflow inside the checker could make it accept something false.
+
+- `tests/accept_*.proof` must pass.
+- In `tests/reject_*.proof`, every line marked `#!` must be rejected with that message, and no other line may be.
+- `tests/oracle.py` is a second checker, in Python, written separately from the rules above. It works differently on purpose: it rewrites terms by substitution, and it finds proofs by working out their types. It is slow and only for tests.
+- `tests/fuzz.py` damages the accepted proofs at random and requires the two checkers to agree on each result. About one damaged proof in ten is still a proof.
+- `tests/mutants.py` tests the tests. It plants one bug at a time in a copy of the checker, such as a dropped universe check, and reports any that the files above don't catch. It takes a few minutes.
+
+The checker recurses as deep as the proof it is given, so compiled programs run on a 1 GB stack. A program that still runs out stops with `out of stack` and exit status 134, as it does when it runs out of memory. That is a failure to answer, and never an answer.
 
 ## Not there yet
 

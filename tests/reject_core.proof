@@ -68,6 +68,19 @@ def wrong_family (A : Type) (B C : A -> Type) (f : (x : A) -> B x) (a : A) : C a
 def inner_scope (A B : Type) (f : A -> B) : B -> B := fun (x : B) => f x  #! expected `x` to have type `A`, but its type is `B`
 def proof_of_another (P Q : Prop) (p : P) : Q := p                        #! expected `p` to have type `Q`, but its type is `P`
 def proof_as_proposition (P : Prop) (p : P) : Prop := p                   #! expected `p` to have type `Prop`, but its type is `P`
+def other_domain (A B C : Type) (f : A -> C) : B -> C := f                #! to have type `B -> C`, but its type is `A -> C`
+def other_parameter (A B C : Type) (c : C) : A -> C := fun (x : B) => c   #! takes a `B`, but a function that takes a `A` is expected
+def other_result (A B C : Type) (f : A -> B) : A -> C := f                #! to have type `A -> C`, but its type is `A -> B`
+
+# Variables must not be confused with each other, however the binders nest.
+def swapped_in_type (A : Type) (R : A -> A -> Type) (f : (x : A) -> (y : A) -> R x y) : (x : A) -> (y : A) -> R y x := f          #! to have type
+def inner_for_outer (P : Prop) (R : Prop -> Prop -> Type) (f : (Q : Prop) -> R Q P) : (Q : Prop) -> R Q Q := f                    #! to have type
+def outer_for_inner (P : Prop) (R : Prop -> Prop -> Type) (f : (Q : Prop) -> R Q Q) : (Q : Prop) -> R Q P := f                    #! to have type
+def inner_for_outer_value (A : Type) (a : A) (R : A -> A -> Type) (g : (h : A -> A) -> R (h a) (h a)) (f : (x : A) -> R x a) : R a a -> (x : A) -> R x x := fun (r : R a a) => f       #! to have type
+def function_captures (A : Type) (a : A) (R : (A -> A) -> Type) (r : R (fun (x : A) => a)) : R (fun (x : A) => x) := r           #! to have type
+def function_captures_deep (A : Type) (R : (A -> A -> A) -> Type) (r : R (fun (x y : A) => x)) : R (fun (x y : A) => y) := r     #! to have type
+def let_captures (A : Type) (a b : A) (R : A -> Type) (r : R (let c : A := a in b)) : R a := r                                   #! to have type `R a`, but its type is `R b`
+def under_let (A : Type) (a : A) (R : (A -> A) -> Type) (r : R (fun (x : A) => let y : A := a in x)) : R (fun (x : A) => a) := r   #! to have type
 
 # ---- Things that are not equal by definition
 
