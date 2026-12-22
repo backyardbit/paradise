@@ -1,0 +1,807 @@
+# Recursive-descent parser. After an error it jumps to the last token, so every loop winds down.
+
+class Parser:
+    text: list[u8]
+    toks: list[Token]
+    at: int
+    ast: Ast
+    err: int
+    msg: str
+    invariant 0 <= self.at < len(self.toks)
+    invariant all(0 <= t.pos <= t.end <= len(self.text) for t in self.toks)
+
+    def kind(self) -> int:
+        return self.toks[self.at].kind
+
+    def pos(self) -> int:
+        ensures 0 <= result <= len(self.text)
+        return self.toks[self.at].pos
+
+    # Where the previous token ends.
+    def last_end(self) -> int:
+        ensures 0 <= result <= len(self.text)
+        if self.at == 0:
+            return 0
+        return self.toks[self.at - 1].end
+
+    def next(mut self):
+        if self.at + 1 < len(self.toks):
+            self.at += 1
+
+    def fail(mut self, pos: int, msg: str):
+        ensures self.err >= 0
+        if self.err < 0:
+            self.err = max(pos, 0)
+            self.msg = msg
+        self.at = len(self.toks) - 1
+
+    # Whether the token `ahead` places on is the keyword or operator `s`.
+    def sees(self, ahead: int, s: str) -> bool:
+        requires 0 <= ahead <= 2
+        if self.at + ahead >= len(self.toks):
+            return False
+        t = self.toks[self.at + ahead]
+        if t.kind != T_WORD and t.kind != T_OP:
+            return False
+        return t.end - t.pos == len(s) and starts(self.text, t.pos, s)
+
+    def is_at(self, s: str) -> bool:
+        return self.sees(0, s)
+
+    def eat(mut self, s: str) -> bool:
+        if self.is_at(s):
+            self.next()
+            return True
+        return False
+
+    def expect(mut self, s: str, msg: str):
+        if not self.eat(s):
+            self.fail(self.pos(), msg)
+
+    def newline(mut self):
+        if self.kind() == T_NEWLINE:
+            self.next()
+        elif self.kind() != T_EOF:
+            self.fail(self.pos(), "expected the end of the line")
+
+    def node(mut self, kind: int, a: int, b: int, c: int, pos: int) -> int:
+        end = self.last_end()
+        return self.ast.add(Node(kind, a, b, c, 0, 0, pos, max(pos, end)))
+
+    # A name that isn't a keyword.
+    def name(mut self) -> int:
+        t = self.toks[self.at]
+        if t.kind != T_WORD or is_keyword(self.text, t):
+            self.fail(t.pos, "expected a name")
+            return 0
+        self.next()
+        return self.ast.intern(self.text[t.pos:t.end])
+
+# A list of nodes under construction.
+class Chain:
+    first: int
+    last: int
+
+    def add(mut self, mut ast: Ast, n: int):
+        if self.first == 0:
+            self.first = n
+        else:
+            ast.set_next(self.last, n)
+        self.last = n
+
+def is_keyword(text: list[u8], t: Token) -> bool:
+    requires 0 <= t.pos <= t.end <= len(text)
+    words = ["def", "class", "return", "if", "elif", "else", "while", "for", "in", "not", "and", "or", "True",
+        "False", "None", "break", "continue", "pass", "assert", "is", "lambda", "import", "from", "try", "except",
+        "raise", "with", "yield", "global", "del", "async", "await", "nonlocal", "finally", "as", "requires",
+        "ensures", "invariant", "decreases", "diverges", "assume", "implies", "ghost", "spec", "lemma", "mut"]
+    for w in words:
+        if len(w) == t.end - t.pos and starts(text, t.pos, w):
+            return True
+    return False
+
+def digit(c: u8) -> int:
+    ensures 0 <= result <= 99
+    if "0" <= c <= "9":
+        return int(c) - 48
+    if "a" <= c <= "f":
+        return int(c) - 87
+    if "A" <= c <= "F":
+        return int(c) - 55
+    return 99
+
+def parse_int(mut p: Parser) -> int:
+    t = p.toks[p.at]
+    base = 10
+    i = t.pos
+    if starts(p.text, i, "0x"):
+        base = 16
+    elif starts(p.text, i, "0b"):
+        base = 2
+    elif starts(p.text, i, "0o"):
+        base = 8
+    if base != 10:
+        i += 2
+    v = 0
+    some = False
+    while i < t.end:
+        invariant v >= 0
+        invariant 0 <= i
+        invariant 2 <= base <= 16
+        decreases t.end - i
+        if p.text[i] != "_":
+            d = digit(p.text[i])
+            if d >= base:
+                p.fail(t.pos, "not a valid integer")
+                return 0
+            if v > (9223372036854775807 - d) // base:
+                p.fail(t.pos, "this integer doesn't fit in 64 bits")
+                return 0
+            v = v * base + d
+            some = True
+        i += 1
+    if not some:
+        p.fail(t.pos, "not a valid integer")
+        return 0
+    p.next()
+    return p.node(N_INT, v, 0, 0, t.pos)
+
+def parse_str(mut p: Parser) -> int:
+    t = p.toks[p.at]
+    out: list[u8] = []
+    raw = p.text[t.pos:t.end]
+    if starts(raw, 0, "\"\"\""):
+        if len(raw) >= 6:
+            out = raw[3:len(raw) - 3]
+    else:
+        i = 1
+        while i < len(raw) - 1:
+            invariant i >= 1
+            decreases len(raw) - i
+            c = raw[i]
+            if c == "\\":
+                i += 1
+                e = raw[i]
+                if e == "n":
+                    c = "\n"
+                elif e == "t":
+                    c = "\t"
+                elif e == "r":
+                    c = "\r"
+                elif e == "0":
+                    c = "\0"
+                elif e == "\\" or e == "'" or e == "\"":
+                    c = e
+                else:
+                    p.fail(t.pos, "this string has an unknown escape")
+                    return 0
+            out.append(c)
+            i += 1
+    p.next()
+    id = p.ast.intern(out)
+    return p.node(N_STR, id, 0, 0, t.pos)
+
+# Items separated by commas, up to and including `close`.
+def expr_list(mut p: Parser, close: str) -> int:
+    diverges
+    c = Chain(0, 0)
+    while not p.is_at(close) and p.err < 0:
+        diverges
+        n = expr(p)
+        c.add(p.ast, n)
+        if not p.eat(","):
+            break
+    p.expect(close, "expected `,` or a closing bracket")
+    return c.first
+
+# Comma-separated values up to the end of a statement.
+def exprs(mut p: Parser) -> int:
+    diverges
+    c = Chain(0, 0)
+    n = expr(p)
+    c.add(p.ast, n)
+    while p.eat(","):
+        diverges
+        n = expr(p)
+        c.add(p.ast, n)
+    return c.first
+
+# Turns the call `range(..)` at node `n` into an N_RANGE. Other nodes stay as they are.
+def as_range(mut p: Parser, n: int) -> int:
+    call = p.ast.get(n)
+    if call.kind != N_CALL or not p.ast.name_is(call.a, "range"):
+        return n
+    lo = 0
+    hi = call.b
+    step = 1
+    second = p.ast.get(hi).next
+    if second != 0:
+        lo = hi
+        hi = second
+        third = p.ast.get(second).next
+        if third != 0:
+            step = p.ast.get(third).a
+            if p.ast.get(third).kind != N_INT or step == 0 or p.ast.get(third).next != 0:
+                p.fail(call.pos, "the step must be a non-zero integer literal")
+    if hi == 0:
+        p.fail(call.pos, "`range` needs an end")
+    if lo == 0:
+        lo = p.node(N_INT, 0, 0, 0, call.pos)
+    return p.node(N_RANGE, lo, hi, step, call.pos)
+
+# `for x in xs if cond ..)`, after the body of an `all` or `any`.
+def quant(mut p: Parser, kind: int, body: int, pos: int) -> int:
+    diverges
+    p.expect("for", "expected `for`, as in `all(x > 0 for x in xs)`")
+    var = p.name()
+    p.expect("in", "expected `in`")
+    dom = disjunction(p)
+    dom = as_range(p, dom)
+    cond = 0
+    if p.eat("if"):
+        cond = disjunction(p)
+    inner = body
+    if p.is_at("for"):
+        inner = quant(p, kind, body, pos)
+    else:
+        p.expect(")", "expected `)`")
+    if cond != 0:
+        joiner = N_AND
+        if kind == N_ALL:
+            joiner = N_IMPLIES
+        inner = p.node(joiner, cond, inner, 0, pos)
+    return p.node(kind, var, dom, inner, pos)
+
+def atom(mut p: Parser) -> int:
+    diverges
+    pos = p.pos()
+    if p.kind() == T_INT:
+        return parse_int(p)
+    if p.kind() == T_STR:
+        return parse_str(p)
+    if p.eat("True"):
+        return p.node(N_BOOL, 1, 0, 0, pos)
+    if p.eat("False"):
+        return p.node(N_BOOL, 0, 0, 0, pos)
+    if p.eat("("):
+        inner = expr(p)
+        p.expect(")", "expected `)`")
+        return inner
+    if p.eat("["):
+        items = expr_list(p, "]")
+        return p.node(N_LIST, items, 0, 0, pos)
+    if p.kind() != T_WORD:
+        p.fail(pos, "expected an expression")
+        return 0
+    id = p.name()
+    if not p.eat("("):
+        return p.node(N_VAR, id, 0, 0, pos)
+    if p.ast.name_is(id, "all") or p.ast.name_is(id, "any"):
+        kind = N_ANY
+        if p.ast.name_is(id, "all"):
+            kind = N_ALL
+        body = expr(p)
+        return quant(p, kind, body, pos)
+    if p.ast.name_is(id, "print"):
+        return print_call(p, id, pos)
+    args = expr_list(p, ")")
+    return p.node(N_CALL, id, args, 0, pos)
+
+# `print(a, b, end="")`. The ending, if there is one, goes in `c`.
+def print_call(mut p: Parser, id: int, pos: int) -> int:
+    diverges
+    c = Chain(0, 0)
+    end = 0
+    while not p.is_at(")") and p.err < 0:
+        diverges
+        if p.is_at("end") and p.sees(1, "="):
+            p.next()
+            p.next()
+            if p.kind() != T_STR:
+                p.fail(p.pos(), "`end` must be a string literal")
+            else:
+                end = parse_str(p)
+        else:
+            n = expr(p)
+            c.add(p.ast, n)
+        if not p.eat(","):
+            break
+    p.expect(")", "expected `,` or `)`")
+    return p.node(N_CALL, id, c.first, end, pos)
+
+def postfix(mut p: Parser) -> int:
+    diverges
+    pos = p.pos()
+    e = atom(p)
+    while p.err < 0:
+        diverges
+        if p.eat("."):
+            id = p.name()
+            if p.eat("("):
+                args = expr_list(p, ")")
+                e = p.node(N_METHOD, e, args, id, pos)
+            else:
+                e = p.node(N_FIELD, e, 0, id, pos)
+        elif p.eat("["):
+            e = subscript(p, e, pos)
+        else:
+            break
+    return e
+
+def subscript(mut p: Parser, e: int, pos: int) -> int:
+    diverges
+    lo = 0
+    if not p.is_at(":"):
+        lo = expr(p)
+    if p.eat(":"):
+        hi = 0
+        if not p.is_at("]"):
+            hi = expr(p)
+        p.expect("]", "expected `]`")
+        return p.node(N_SLICE, e, lo, hi, pos)
+    p.expect("]", "expected `]`")
+    i = p.ast.get(lo)
+    if i.kind == N_INT and i.a < 0:
+        # xs[-1] means xs[len(xs) - 1]
+        id = p.ast.intern("len")
+        size = p.node(N_CALL, id, e, 0, pos)
+        lo = p.node(N_BIN, size, lo, O_ADD, pos)
+    return p.node(N_INDEX, e, lo, 0, pos)
+
+def unary(mut p: Parser) -> int:
+    diverges
+    pos = p.pos()
+    if p.eat("-"):
+        e = unary(p)
+        if p.ast.get(e).kind == N_INT:
+            v = p.ast.get(e).a
+            if v >= 0:
+                return p.node(N_INT, -v, 0, 0, pos)
+        return p.node(N_NEG, e, 0, 0, pos)
+    a = postfix(p)
+    if p.eat("**"):
+        b = unary(p)
+        return p.node(N_BIN, a, b, O_POW, pos)
+    return a
+
+# The operator at the current token if it binds at `level`, or 0. Higher levels bind tighter.
+def bin_op(p: Parser, level: int) -> int:
+    if level == 0 and p.is_at("|"):
+        return O_OR
+    if level == 1 and p.is_at("^"):
+        return O_XOR
+    if level == 2 and p.is_at("&"):
+        return O_AND
+    if level == 3 and p.is_at("<<"):
+        return O_SHL
+    if level == 3 and p.is_at(">>"):
+        return O_SHR
+    if level == 4 and p.is_at("+"):
+        return O_ADD
+    if level == 4 and p.is_at("-"):
+        return O_SUB
+    if level == 5 and p.is_at("*"):
+        return O_MUL
+    if level == 5 and p.is_at("//"):
+        return O_DIV
+    if level == 5 and p.is_at("%"):
+        return O_MOD
+    return 0
+
+def binary(mut p: Parser, level: int) -> int:
+    requires 0 <= level <= 6
+    diverges
+    if level == 6:
+        return unary(p)
+    pos = p.pos()
+    a = binary(p, level + 1)
+    while p.err < 0:
+        diverges
+        op = bin_op(p, level)
+        if op == 0:
+            break
+        p.next()
+        b = binary(p, level + 1)
+        a = p.node(N_BIN, a, b, op, pos)
+    if level == 5 and p.is_at("/"):
+        p.fail(p.pos(), "`/` would give a float, which isn't supported yet; use `//`")
+    return a
+
+def cmp_op(p: Parser) -> int:
+    if p.is_at("<"):
+        return O_LT
+    if p.is_at("<="):
+        return O_LE
+    if p.is_at(">"):
+        return O_GT
+    if p.is_at(">="):
+        return O_GE
+    if p.is_at("=="):
+        return O_EQ
+    if p.is_at("!="):
+        return O_NE
+    if p.is_at("in"):
+        return O_IN
+    if p.is_at("not") and p.sees(1, "in"):
+        return O_NOTIN
+    return 0
+
+def comparison(mut p: Parser) -> int:
+    diverges
+    pos = p.pos()
+    left = binary(p, 0)
+    out = 0
+    while p.err < 0:
+        diverges
+        op = cmp_op(p)
+        if op == 0:
+            break
+        p.next()
+        if op == O_NOTIN:
+            p.next()
+        right = binary(p, 0)
+        one = p.node(N_CMP, left, right, op, pos)
+        if out == 0:
+            out = one
+        else:
+            out = p.node(N_AND, out, one, 0, pos)
+        left = right
+    if out == 0:
+        return left
+    return out
+
+def negation(mut p: Parser) -> int:
+    diverges
+    pos = p.pos()
+    if p.eat("not"):
+        e = negation(p)
+        return p.node(N_NOT, e, 0, 0, pos)
+    return comparison(p)
+
+def conjunction(mut p: Parser) -> int:
+    diverges
+    pos = p.pos()
+    a = negation(p)
+    while p.eat("and"):
+        diverges
+        b = negation(p)
+        a = p.node(N_AND, a, b, 0, pos)
+    return a
+
+def disjunction(mut p: Parser) -> int:
+    diverges
+    pos = p.pos()
+    a = conjunction(p)
+    while p.eat("or"):
+        diverges
+        b = conjunction(p)
+        a = p.node(N_OR, a, b, 0, pos)
+    return a
+
+def conditional(mut p: Parser) -> int:
+    diverges
+    pos = p.pos()
+    a = disjunction(p)
+    if p.eat("if"):
+        c = disjunction(p)
+        p.expect("else", "expected `else`")
+        b = conditional(p)
+        return p.node(N_COND, c, a, b, pos)
+    return a
+
+def expr(mut p: Parser) -> int:
+    diverges
+    pos = p.pos()
+    a = conditional(p)
+    if p.eat("implies"):
+        b = expr(p)
+        return p.node(N_IMPLIES, a, b, 0, pos)
+    return a
+
+def type_expr(mut p: Parser) -> int:
+    diverges
+    pos = p.pos()
+    if p.eat("None"):
+        return 0
+    id = p.name()
+    if p.ast.name_is(id, "list"):
+        p.expect("[", "expected `[`, as in `list[int]`")
+        t = type_expr(p)
+        p.expect("]", "expected `]`")
+        return p.node(N_TLIST, t, 0, 0, pos)
+    return p.node(N_TNAME, id, 0, 0, pos)
+
+def aug_op(p: Parser) -> int:
+    if p.is_at("+="):
+        return O_ADD
+    if p.is_at("-="):
+        return O_SUB
+    if p.is_at("*="):
+        return O_MUL
+    if p.is_at("//="):
+        return O_DIV
+    if p.is_at("%="):
+        return O_MOD
+    if p.is_at("&="):
+        return O_AND
+    if p.is_at("|="):
+        return O_OR
+    if p.is_at("^="):
+        return O_XOR
+    if p.is_at("<<="):
+        return O_SHL
+    if p.is_at(">>="):
+        return O_SHR
+    return 0
+
+# A clause such as `requires`, or 0.
+def clause(p: Parser) -> int:
+    if p.is_at("requires"):
+        return N_REQUIRES
+    if p.is_at("ensures"):
+        return N_ENSURES
+    if p.is_at("invariant"):
+        return N_INVARIANT
+    if p.is_at("decreases"):
+        return N_DECREASES
+    if p.is_at("diverges"):
+        return N_DIVERGES
+    return 0
+
+# A statement that fits on one line.
+def simple(mut p: Parser) -> int:
+    diverges
+    pos = p.pos()
+    k = clause(p)
+    if k != 0:
+        p.next()
+        if k == N_DIVERGES:
+            return p.node(k, 0, 0, 0, pos)
+        value = exprs(p)
+        return p.node(k, value, 0, 0, pos)
+    if p.eat("return"):
+        value = 0
+        if p.kind() != T_NEWLINE and not p.is_at(";"):
+            value = expr(p)
+        return p.node(N_RETURN, value, 0, 0, pos)
+    if p.eat("break"):
+        return p.node(N_BREAK, 0, 0, 0, pos)
+    if p.eat("continue"):
+        return p.node(N_CONTINUE, 0, 0, 0, pos)
+    if p.eat("pass"):
+        return p.node(N_PASS, 0, 0, 0, pos)
+    if p.eat("assert"):
+        value = expr(p)
+        return p.node(N_ASSERT, value, 0, 0, pos)
+    if p.eat("assume"):
+        value = expr(p)
+        return p.node(N_ASSUME, value, 0, 0, pos)
+    if p.eat("ghost"):
+        id = p.name()
+        target = p.node(N_VAR, id, 0, 0, pos)
+        p.expect("=", "expected `=`")
+        value = expr(p)
+        return p.node(N_GHOST, target, value, 0, pos)
+    target = expr(p)
+    if p.eat(":"):
+        t = type_expr(p)
+        p.expect("=", "a variable needs a value")
+        value = expr(p)
+        return p.node(N_ASSIGN, target, value, t, pos)
+    if p.eat("="):
+        value = expr(p)
+        return p.node(N_ASSIGN, target, value, 0, pos)
+    if p.eat(","):
+        rest = exprs(p)
+        p.ast.set_next(target, rest)
+        p.expect("=", "expected `=`")
+        values = exprs(p)
+        return p.node(N_MULTI, target, values, 0, pos)
+    op = aug_op(p)
+    if op != 0:
+        p.next()
+        value = expr(p)
+        return p.node(N_AUG, target, value, op, pos)
+    return p.node(N_EXPR, target, 0, 0, pos)
+
+def simple_line(mut p: Parser, mut c: Chain):
+    diverges
+    n = simple(p)
+    c.add(p.ast, n)
+    while p.eat(";"):
+        diverges
+        n = simple(p)
+        c.add(p.ast, n)
+    p.newline()
+
+# The block after a colon.
+def block(mut p: Parser) -> int:
+    diverges
+    c = Chain(0, 0)
+    if p.kind() != T_NEWLINE:
+        simple_line(p, c)
+        return c.first
+    p.next()
+    if p.kind() != T_INDENT:
+        p.fail(p.pos(), "expected an indented block")
+        return 0
+    p.next()
+    while p.kind() != T_DEDENT and p.err < 0:
+        diverges
+        if p.kind() == T_STR:
+            # A docstring.
+            p.next()
+            p.newline()
+        else:
+            stmt(p, c)
+    p.next()
+    if c.first == 0:
+        n = p.node(N_PASS, 0, 0, 0, p.pos())
+        c.add(p.ast, n)
+    return c.first
+
+def if_rest(mut p: Parser, pos: int) -> int:
+    diverges
+    cond = expr(p)
+    p.expect(":", "expected `:`")
+    then = block(p)
+    other = 0
+    here = p.pos()
+    if p.eat("elif"):
+        other = if_rest(p, here)
+    elif p.eat("else"):
+        p.expect(":", "expected `:`")
+        other = block(p)
+    return p.node(N_IF, cond, then, other, pos)
+
+def stmt(mut p: Parser, mut c: Chain):
+    diverges
+    pos = p.pos()
+    if p.eat("if"):
+        n = if_rest(p, pos)
+        c.add(p.ast, n)
+    elif p.eat("while"):
+        cond = expr(p)
+        p.expect(":", "expected `:`")
+        body = block(p)
+        n = p.node(N_WHILE, cond, body, 0, pos)
+        c.add(p.ast, n)
+    elif p.eat("for"):
+        n = for_rest(p, pos)
+        c.add(p.ast, n)
+    else:
+        simple_line(p, c)
+
+def for_rest(mut p: Parser, pos: int) -> int:
+    diverges
+    var = p.name()
+    index = -1
+    if p.eat(","):
+        index = var
+        var = p.name()
+    p.expect("in", "expected `in`")
+    here = p.pos()
+    it = expr(p)
+    it = as_range(p, it)
+    if index >= 0:
+        call = p.ast.get(it)
+        if call.kind != N_CALL or not p.ast.name_is(call.a, "enumerate") or call.b == 0:
+            p.fail(here, "two loop variables need `enumerate(..)`")
+        it = p.node(N_ENUM, index, call.b, 0, here)
+    p.expect(":", "expected `:`")
+    body = block(p)
+    return p.node(N_FOR, var, it, body, pos)
+
+# A function, with any `spec` or `lemma` before it. `in_class` allows a bare `self`.
+def function(mut p: Parser, in_class: bool) -> int:
+    diverges
+    kind = N_DEF
+    if p.eat("spec"):
+        kind = N_SPEC
+    elif p.eat("lemma"):
+        kind = N_LEMMA
+    p.expect("def", "expected `def`")
+    pos = p.pos()
+    id = p.name()
+    p.expect("(", "expected `(`")
+    params = Chain(0, 0)
+    while not p.is_at(")") and p.err < 0:
+        diverges
+        here = p.pos()
+        mutable = 0
+        if p.eat("mut"):
+            mutable = 1
+        bare = in_class and params.first == 0 and p.is_at("self")
+        param = p.name()
+        t = 0
+        if not bare or p.is_at(":"):
+            p.expect(":", "a parameter needs a type, as in `x: int`")
+            t = type_expr(p)
+        n = p.node(N_PARAM, param, t, mutable, here)
+        params.add(p.ast, n)
+        if not p.eat(","):
+            break
+    p.expect(")", "expected `,` or `)`")
+    ret = 0
+    if p.eat("->"):
+        ret = type_expr(p)
+    p.expect(":", "expected `:`")
+    body = block(p)
+    return p.ast.add(Node(kind, id, params.first, body, ret, 0, pos, p.last_end()))
+
+def class_def(mut p: Parser) -> int:
+    diverges
+    pos = p.pos()
+    id = p.name()
+    p.expect(":", "expected `:`")
+    p.newline()
+    if p.kind() != T_INDENT:
+        p.fail(p.pos(), "expected an indented block")
+    p.next()
+    c = Chain(0, 0)
+    while p.kind() != T_DEDENT and p.err < 0:
+        diverges
+        here = p.pos()
+        if p.eat("invariant"):
+            value = expr(p)
+            n = p.node(N_INVARIANT, value, 0, 0, here)
+            c.add(p.ast, n)
+            p.newline()
+        elif p.is_at("def") or p.is_at("spec") or p.is_at("lemma"):
+            n = function(p, True)
+            c.add(p.ast, n)
+        elif p.kind() == T_STR or p.is_at("pass"):
+            p.next()
+            p.newline()
+        else:
+            field = p.name()
+            p.expect(":", "a field needs a type, as in `x: int`")
+            t = type_expr(p)
+            n = p.node(N_FIELDDEF, field, t, 0, here)
+            c.add(p.ast, n)
+            p.newline()
+    p.next()
+    return p.node(N_CLASS, id, c.first, 0, pos)
+
+# Parses a whole program. The first item is `root`.
+class Parsed:
+    root: int
+    ast: Ast
+    err: int
+    msg: str
+
+def parse(text: list[u8]) -> Parsed:
+    diverges
+    lx = lex(text)
+    if lx.err >= 0:
+        return Parsed(0, empty_ast(), lx.err, lx.msg)
+    p = Parser(lx.text.copy(), lx.toks.copy(), 0, empty_ast(), -1, "")
+    c = Chain(0, 0)
+    while p.kind() != T_EOF and p.err < 0:
+        diverges
+        pos = p.pos()
+        if p.kind() == T_STR:
+            p.next()
+            p.newline()
+        elif p.eat("class"):
+            n = class_def(p)
+            c.add(p.ast, n)
+        elif p.is_at("def") or p.is_at("spec") or p.is_at("lemma"):
+            n = function(p, False)
+            c.add(p.ast, n)
+        elif p.is_at("type") and not p.sees(1, "="):
+            p.next()
+            id = p.name()
+            p.expect("=", "expected `=`, as in `type UserId = int`")
+            t = type_expr(p)
+            n = p.node(N_NEWTYPE, id, t, 0, pos)
+            c.add(p.ast, n)
+            p.newline()
+        else:
+            id = p.name()
+            p.expect("=", "expected a function, class or constant")
+            value = expr(p)
+            n = p.node(N_CONST, id, value, 0, pos)
+            c.add(p.ast, n)
+            p.newline()
+    return Parsed(c.first, p.ast.copy(), p.err, p.msg)

@@ -1,0 +1,171 @@
+// Paradise runtime. Everything is static, so clang drops whatever a program doesn't use.
+#include <fcntl.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+// No list may exceed this many elements. The verifier assumes it, and pd_grow enforces it.
+#define PD_MAX_LEN ((int64_t)1 << 48)
+
+#define PD_LIST(T, L) struct L { T *d; int64_t n, cap; };
+typedef struct L_u8 L_u8;
+PD_LIST(uint8_t, L_u8)
+typedef struct L_L_u8 L_L_u8;
+PD_LIST(L_u8, L_L_u8)
+
+static uint8_t pd_out[4096];
+static size_t pd_out_n;
+
+static bool pd_write_all(int fd, const uint8_t *p, size_t n) {
+    while (n) {
+        ssize_t k = write(fd, p, n);
+        if (k <= 0) return false;
+        p += k;
+        n -= (size_t)k;
+    }
+    return true;
+}
+
+static void pd_flush(void) {
+    pd_write_all(1, pd_out, pd_out_n);
+    pd_out_n = 0;
+}
+
+__attribute__((noreturn, cold, noinline)) static void pd_die(const char *msg) {
+    pd_flush();
+    pd_write_all(2, (const uint8_t *)msg, strlen(msg));
+    _exit(134);
+}
+
+static void pd_put(const uint8_t *p, int64_t n) {
+    if ((size_t)n > sizeof pd_out - pd_out_n) {
+        pd_flush();
+        if ((size_t)n > sizeof pd_out) {
+            pd_write_all(1, p, (size_t)n);
+            return;
+        }
+    }
+    memcpy(pd_out + pd_out_n, p, (size_t)n);
+    pd_out_n += (size_t)n;
+}
+
+static void pd_put_uint(uint64_t u, bool neg) {
+    uint8_t b[21];
+    int i = 21;
+    do b[--i] = (uint8_t)('0' + u % 10); while (u /= 10);
+    if (neg) b[--i] = '-';
+    pd_put(b + i, 21 - i);
+}
+static void pd_put_int(int64_t v) { pd_put_uint(v < 0 ? 0 - (uint64_t)v : (uint64_t)v, v < 0); }
+static void pd_put_bool(bool b) { b ? pd_put((const uint8_t *)"True", 4) : pd_put((const uint8_t *)"False", 5); }
+
+static void *pd_alloc(int64_t n, size_t size) {
+    size_t bytes;
+    if (n > PD_MAX_LEN || __builtin_mul_overflow((size_t)n, size, &bytes)) pd_die("out of memory\n");
+    void *p = bytes ? malloc(bytes) : NULL;
+    if (bytes && !p) pd_die("out of memory\n");
+    return p;
+}
+
+__attribute__((noinline)) static void *pd_grow(void *d, int64_t *cap, size_t size) {
+    int64_t c = *cap < 4 ? 8 : *cap * 2;
+    size_t bytes;
+    if (c > PD_MAX_LEN || __builtin_mul_overflow((size_t)c, size, &bytes)) pd_die("out of memory\n");
+    d = realloc(d, bytes);
+    if (!d) pd_die("out of memory\n");
+    *cap = c;
+    return d;
+}
+
+#define PD_PUSH(L, x) do { \
+    __typeof__(L) pd_l = (L); __typeof__(*pd_l->d) pd_x = (x); \
+    if (pd_l->n == pd_l->cap) pd_l->d = pd_grow(pd_l->d, &pd_l->cap, sizeof *pd_l->d); \
+    pd_l->d[pd_l->n++] = pd_x; } while (0)
+
+// Python's floor division. The divisor is proven non-zero, and the quotient proven to fit.
+static inline int64_t pd_fdiv(int64_t a, int64_t b) { int64_t q = a / b; return q - (a % b != 0 && (a < 0) != (b < 0)); }
+static inline int64_t pd_fmod(int64_t a, int64_t b) { int64_t r = a % b; return r + (r != 0 && (r < 0) != (b < 0) ? b : 0); }
+
+static void pd_read_fd(int fd, L_u8 *out) {
+    for (;;) {
+        if (out->n == out->cap) out->d = pd_grow(out->d, &out->cap, 1);
+        ssize_t k = read(fd, out->d + out->n, (size_t)(out->cap - out->n));
+        if (k <= 0) return;
+        out->n += k;
+    }
+}
+static L_u8 pd_read_input(void) { L_u8 r = {0}; pd_read_fd(0, &r); return r; }
+
+// Paths and arguments are byte lists, so they need a terminating NUL for the system.
+static char *pd_cstr(L_u8 s) {
+    char *p = pd_alloc(s.n + 1, 1);
+    if (s.n) memcpy(p, s.d, (size_t)s.n);
+    p[s.n] = 0;
+    return p;
+}
+
+static bool pd_read_file(L_u8 path, L_u8 *out) {
+    char *p = pd_cstr(path);
+    int fd = open(p, O_RDONLY);
+    free(p);
+    if (fd < 0) return false;
+    out->n = 0;
+    pd_read_fd(fd, out);
+    close(fd);
+    return true;
+}
+
+static bool pd_write_file(L_u8 path, L_u8 data) {
+    char *p = pd_cstr(path);
+    int fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    free(p);
+    if (fd < 0) return false;
+    bool ok = pd_write_all(fd, data.d, (size_t)data.n);
+    return close(fd) == 0 && ok;
+}
+
+// Runs argv[0] from PATH with stdin from /dev/null, and collects its stdout.
+// Returns its exit status, or -1 if it couldn't start or was killed.
+static int64_t pd_run(L_L_u8 argv, L_u8 *out) {
+    int fds[2], st;
+    pd_flush();
+    if (argv.n == 0 || pipe(fds)) return -1;
+    char **av = pd_alloc(argv.n + 1, sizeof *av);
+    for (int64_t i = 0; i < argv.n; i++) av[i] = pd_cstr(argv.d[i]);
+    av[argv.n] = NULL;
+    pid_t pid = fork();
+    if (pid == 0) {
+        int nul = open("/dev/null", O_RDONLY);
+        dup2(nul, 0);
+        dup2(fds[1], 1);
+        close(fds[0]);
+        close(fds[1]);
+        execvp(av[0], av);
+        _exit(127);
+    }
+    close(fds[1]);
+    out->n = 0;
+    if (pid > 0) pd_read_fd(fds[0], out);
+    close(fds[0]);
+    for (int64_t i = 0; i < argv.n; i++) free(av[i]);
+    free(av);
+    if (pid < 0 || waitpid(pid, &st, 0) < 0 || !WIFEXITED(st)) return -1;
+    return WEXITSTATUS(st);
+}
+
+static int pd_argc;
+static char **pd_argv;
+static L_L_u8 pd_args(void) {
+    L_L_u8 r = {0};
+    for (int i = 1; i < pd_argc; i++) {
+        L_u8 s = {0};
+        s.n = s.cap = (int64_t)strlen(pd_argv[i]);
+        s.d = pd_alloc(s.n, 1);
+        if (s.n) memcpy(s.d, pd_argv[i], (size_t)s.n);
+        PD_PUSH(&r, s);
+    }
+    return r;
+}
