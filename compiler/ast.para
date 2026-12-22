@@ -1,0 +1,135 @@
+# The syntax tree is one flat list of nodes that refer to each other by index.
+# Node 0 means "nothing". Lists of nodes are chained through `next`.
+
+# Expressions
+N_NONE = 0
+N_INT = 1        # a: value
+N_BOOL = 2       # a: 0 or 1
+N_STR = 3        # a: name holding the bytes
+N_VAR = 4        # a: name
+N_NEG = 5        # a
+N_NOT = 6        # a
+N_BIN = 7        # a, b, c: operator
+N_CMP = 8        # a, b, c: operator. `x < y < z` becomes two of these under N_AND
+N_AND = 9        # a, b
+N_OR = 10        # a, b
+N_IMPLIES = 11   # a, b
+N_COND = 12      # a: condition, b: then, c: else
+N_CALL = 13      # a: name, b: arguments
+N_METHOD = 14    # a: receiver, b: arguments, c: name
+N_FIELD = 15     # a, c: name
+N_INDEX = 16     # a, b
+N_SLICE = 17     # a, b: low or 0, c: high or 0
+N_LIST = 18      # a: elements
+N_ALL = 19       # a: variable name, b: domain, c: body
+N_ANY = 20       # the same
+N_RANGE = 21     # a: low, b: high, c: step (a number, not a node)
+N_ENUM = 22      # a: index variable name, b: list
+
+# Statements. Contract clauses are the first statements of a body.
+N_ASSIGN = 30    # a: target, b: value, c: type or 0
+N_GHOST = 31     # a: target, b: value
+N_MULTI = 32     # a: targets, b: values
+N_AUG = 33       # a: target, b: value, c: operator
+N_IF = 34        # a: condition, b: then, c: else
+N_WHILE = 35     # a: condition, b: body
+N_FOR = 36       # a: variable name, b: N_RANGE, N_ENUM or a list, c: body
+N_BREAK = 37
+N_CONTINUE = 38
+N_RETURN = 39    # a: value or 0
+N_ASSERT = 40    # a
+N_ASSUME = 41    # a
+N_EXPR = 42      # a
+N_PASS = 43
+N_REQUIRES = 44  # a
+N_ENSURES = 45   # a
+N_INVARIANT = 46 # a
+N_DECREASES = 47 # a: values
+N_DIVERGES = 48
+
+# Types and top-level items
+N_TNAME = 50     # a: name
+N_TLIST = 51     # a: element type
+N_DEF = 60       # a: name, b: parameters, c: body, d: return type or 0
+N_SPEC = 61      # the same
+N_LEMMA = 62     # the same
+N_PARAM = 63     # a: name, b: type or 0 for a bare `self`, c: 1 if `mut`
+N_CLASS = 64     # a: name, b: members
+N_FIELDDEF = 65  # a: name, b: type
+N_CONST = 66     # a: name, b: value
+N_NEWTYPE = 67   # a: name, b: type
+
+# Operators
+O_ADD = 1
+O_SUB = 2
+O_MUL = 3
+O_DIV = 4
+O_MOD = 5
+O_POW = 6
+O_AND = 7
+O_OR = 8
+O_XOR = 9
+O_SHL = 10
+O_SHR = 11
+O_LT = 20
+O_LE = 21
+O_GT = 22
+O_GE = 23
+O_EQ = 24
+O_NE = 25
+O_IN = 26
+O_NOTIN = 27
+
+class Node:
+    kind: int
+    a: int
+    b: int
+    c: int
+    d: int
+    next: int
+    pos: int
+    end: int
+
+class Ast:
+    nodes: list[Node]
+    names: list[list[u8]]
+
+    # Total, so that callers don't need to prove anything about an index.
+    def get(self, n: int) -> Node:
+        ensures 0 <= n < len(self.nodes) implies result == self.nodes[n]
+        if 0 <= n < len(self.nodes):
+            return self.nodes[n]
+        return Node(N_NONE, 0, 0, 0, 0, 0, 0, 0)
+
+    def add(mut self, node: Node) -> int:
+        ensures result == len(old(self.nodes))
+        ensures len(self.nodes) == result + 1
+        ensures self.nodes[result] == node
+        self.nodes.append(node)
+        return len(self.nodes) - 1
+
+    def set_next(mut self, n: int, next: int):
+        ensures len(self.nodes) == len(old(self.nodes))
+        if 0 <= n < len(self.nodes):
+            self.nodes[n].next = next
+
+    # The number that stands for a name. Equal names get equal numbers.
+    def intern(mut self, s: list[u8]) -> int:
+        ensures 0 <= result < len(self.names)
+        ensures self.names[result] == s
+        ensures self.nodes == old(self.nodes)
+        for i in range(len(self.names)):
+            invariant all(self.names[k] != s for k in range(i))
+            if len(self.names[i]) == len(s):
+                if self.names[i] == s:
+                    return i
+        self.names.append(s.copy())
+        return len(self.names) - 1
+
+    def name_is(self, id: int, s: str) -> bool:
+        ensures result implies 0 <= id < len(self.names)
+        return 0 <= id < len(self.names) and self.names[id] == s
+
+def empty_ast() -> Ast:
+    ensures len(result.nodes) == 1
+    return Ast([Node(N_NONE, 0, 0, 0, 0, 0, 0, 0)], [])

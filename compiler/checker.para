@@ -1,0 +1,1490 @@
+# Types, ownership and initialization. Every expression gets a type, and every name gets resolved.
+
+# What a name or call refers to
+R_NONE = 0
+R_LOCAL = 1      # ref: index in `locals`
+R_CONST = 2      # ref: index in `consts`
+R_FUNC = 3       # ref: index in `funcs`
+R_CLASS = 4      # a constructor. ref: index in `classes`
+R_CAST = 5       # to the node's type
+R_BUILTIN = 6    # ref: a B_ constant
+R_FIELD = 7      # ref: index in the class's fields
+
+B_LEN = 1
+B_OLD = 2
+B_MIN = 3
+B_MAX = 4
+B_ABS = 5
+B_WRAP_ADD = 6
+B_WRAP_SUB = 7
+B_WRAP_MUL = 8
+B_PERMUTATION = 9
+B_READ_INPUT = 10
+B_READ_FILE = 11
+B_WRITE_FILE = 12
+B_RUN = 13
+B_ARGS = 14
+B_PRINT = 15
+B_WRITE = 16
+B_ORD = 17
+B_COPY = 18
+B_APPEND = 19
+B_POP = 20
+
+# Kinds of local
+L_LOCAL = 0
+L_PARAM = 1      # borrowed: read-only
+L_MUT = 2        # a `mut` parameter
+L_LOOP = 3       # a loop variable: read-only
+L_GHOST = 4
+L_BOUND = 5      # bound by `all` or `any`, or `result`
+
+UNSET = 0
+SET = 1
+MOVED = 2
+
+# Which contract clauses a block may start with
+C_PLAIN = 0
+C_FUNC = 1
+C_LOOP = 2
+
+class Error:
+    pos: int
+    end: int
+    msg: list[u8]
+
+class Info:
+    type: TypeId
+    what: int
+    ref: int
+
+class Param:
+    name: int
+    type: TypeId
+    mutable: bool
+
+class FuncInfo:
+    name: int
+    owner: int       # index of its class, or -1
+    kind: int        # N_DEF, N_SPEC or N_LEMMA
+    node: int
+    params: list[Param]
+    ret: TypeId
+    first_local: int
+    end_local: int
+
+class Field:
+    name: int
+    type: TypeId
+
+class ClassInfo:
+    name: int
+    node: int
+    type: TypeId
+    fields: list[Field]
+
+class Const:
+    name: int
+    value: int
+    type: TypeId
+
+class NewType:
+    name: int
+    type: TypeId
+
+class Local:
+    name: int
+    type: TypeId
+    kind: int
+    visible: bool
+    frozen: int      # how many loops are going over it
+
+# What is known about each local at one point in a function.
+class Flow:
+    status: list[int]
+    live: bool       # False after `return`, `break` or `continue`
+
+class Checker:
+    ast: Ast
+    info: list[Info]
+    types: list[TypeInfo]
+    classes: list[ClassInfo]
+    news: list[NewType]
+    funcs: list[FuncInfo]
+    consts: list[Const]
+    locals: list[Local]
+    errors: list[Error]
+    flow: Flow
+    breaks: list[Flow]
+    entries: list[Flow]
+    fn: int          # the function being checked
+    base: int        # its first local
+    proving: bool    # inside a contract or proof
+    olds: bool       # whether `old` makes sense here
+    effects: bool    # whether the next expression may change its arguments
+
+    def fail(mut self, n: int, msg: list[u8]):
+        x = self.ast.get(n)
+        for e in self.errors:
+            if e.pos == x.pos and e.end == x.end:
+                return
+        self.errors.append(Error(x.pos, x.end, msg.copy()))
+
+    # An error whose message quotes one or two things.
+    def fail1(mut self, n: int, a: list[u8], x: list[u8], b: list[u8]):
+        m: list[u8] = []
+        say(m, a)
+        say(m, x)
+        say(m, b)
+        self.fail(n, m)
+
+    def fail2(mut self, n: int, a: list[u8], x: list[u8], b: list[u8], y: list[u8], c: list[u8]):
+        m: list[u8] = []
+        say(m, a)
+        say(m, x)
+        say(m, b)
+        say(m, y)
+        say(m, c)
+        self.fail(n, m)
+
+    def name(self, id: int) -> list[u8]:
+        if 0 <= id < len(self.ast.names):
+            return self.ast.names[id].copy()
+        return "?".copy()
+
+    def type(self, t: TypeId) -> TypeInfo:
+        i = int(t)
+        if 0 <= i < len(self.types):
+            return self.types[i]
+        return basic(K_BAD)
+
+    def kind(self, t: TypeId) -> int:
+        return self.type(t).kind
+
+    def refer(mut self, n: int, what: int, ref: int):
+        if 0 <= n < len(self.info):
+            self.info[n].what = what
+            self.info[n].ref = ref
+
+    def set_status(mut self, local: int, s: int):
+        i = local - self.base
+        while len(self.flow.status) <= i:
+            decreases i - len(self.flow.status)
+            self.flow.status.append(UNSET)
+        if i >= 0:
+            self.flow.status[i] = s
+
+    def status(self, local: int) -> int:
+        i = local - self.base
+        if 0 <= i < len(self.flow.status):
+            return self.flow.status[i]
+        return UNSET
+
+# ---- Types
+
+def type_name(ck: Checker, t: TypeId) -> list[u8]:
+    diverges
+    x = ck.type(t)
+    if x.kind == K_NONE:
+        return "None".copy()
+    if x.kind == K_BOOL:
+        return "bool".copy()
+    if x.kind == K_MATH or t == TY_INT:
+        return "int".copy()
+    if x.kind == K_STR:
+        return "str".copy()
+    if x.kind == K_LIST:
+        m = "list[".copy()
+        say(m, type_name(ck, x.elem))
+        say(m, "]")
+        return m
+    if x.kind == K_CLASS and 0 <= x.ref < len(ck.classes):
+        return ck.name(ck.classes[x.ref].name)
+    if x.kind == K_NEW and 0 <= x.ref < len(ck.news):
+        return ck.name(ck.news[x.ref].name)
+    names = ["i8", "i16", "i32", "int", "u8", "u16", "u32", "u64"]
+    i = int(t) - int(TY_I8)
+    if 0 <= i < len(names):
+        return names[i].copy()
+    return "?".copy()
+
+def list_of(mut ck: Checker, elem: TypeId) -> TypeId:
+    for i in range(len(ck.types)):
+        if ck.types[i].kind == K_LIST and ck.types[i].elem == elem:
+            return TypeId(i)
+    ck.types.append(TypeInfo(K_LIST, elem, 0, 0, False))
+    return TypeId(len(ck.types) - 1)
+
+# A builtin scalar type, or TY_BAD.
+def scalar_type(ck: Checker, id: int) -> TypeId:
+    if ck.ast.name_is(id, "int") or ck.ast.name_is(id, "i64"):
+        return TY_INT
+    if ck.ast.name_is(id, "bool"):
+        return TY_BOOL
+    if ck.ast.name_is(id, "str"):
+        return TY_STR
+    if ck.ast.name_is(id, "u8"):
+        return TY_U8
+    if ck.ast.name_is(id, "u16"):
+        return TY_U16
+    if ck.ast.name_is(id, "u32"):
+        return TY_U32
+    if ck.ast.name_is(id, "u64"):
+        return TY_U64
+    if ck.ast.name_is(id, "i8"):
+        return TY_I8
+    if ck.ast.name_is(id, "i16"):
+        return TY_I16
+    if ck.ast.name_is(id, "i32"):
+        return TY_I32
+    return TY_BAD
+
+def find_class(ck: Checker, name: int) -> int:
+    for i, c in enumerate(ck.classes):
+        if c.name == name:
+            return i
+    return -1
+
+def find_new(ck: Checker, name: int) -> int:
+    for i, c in enumerate(ck.news):
+        if c.name == name:
+            return i
+    return -1
+
+def find_func(ck: Checker, name: int, owner: int) -> int:
+    for i, f in enumerate(ck.funcs):
+        if f.name == name and f.owner == owner:
+            return i
+    return -1
+
+def find_const(ck: Checker, name: int) -> int:
+    for i, c in enumerate(ck.consts):
+        if c.name == name:
+            return i
+    return -1
+
+def resolve_type(mut ck: Checker, n: int) -> TypeId:
+    diverges
+    if n == 0:
+        return TY_NONE
+    x = ck.ast.get(n)
+    if x.kind == N_TLIST:
+        if x.a == 0:
+            ck.fail(n, "a list can't hold `None`")
+            return TY_BAD
+        elem = resolve_type(ck, x.a)
+        if elem == TY_BAD:
+            return TY_BAD
+        return list_of(ck, elem)
+    t = scalar_type(ck, x.a)
+    if t != TY_BAD:
+        return t
+    c = find_class(ck, x.a)
+    if 0 <= c < len(ck.classes):
+        return ck.classes[c].type
+    d = find_new(ck, x.a)
+    if 0 <= d < len(ck.news):
+        return ck.news[d].type
+    if ck.ast.name_is(x.a, "float"):
+        ck.fail(n, "`float` isn't supported yet")
+    else:
+        ck.fail1(n, "there is no type `", ck.name(x.a), "`")
+    return TY_BAD
+
+# Whether values are duplicated by plain assignment instead of moving.
+def is_copy(ck: Checker, t: TypeId) -> bool:
+    diverges
+    x = ck.type(t)
+    if x.kind == K_LIST:
+        return False
+    if x.kind == K_CLASS and 0 <= x.ref < len(ck.classes):
+        for f in ck.classes[x.ref].fields:
+            if not is_copy(ck, f.type):
+                return False
+    return True
+
+# Whether a value of type `t` holds a value of class `c` somewhere inside.
+def holds(ck: Checker, t: TypeId, c: int, depth: int) -> bool:
+    decreases depth
+    if depth <= 0:
+        return False
+    x = ck.type(t)
+    if x.kind == K_LIST:
+        return holds(ck, x.elem, c, depth - 1)
+    if x.kind == K_CLASS and 0 <= x.ref < len(ck.classes):
+        if x.ref == c:
+            return True
+        for f in ck.classes[x.ref].fields:
+            if holds(ck, f.type, c, depth - 1):
+                return True
+    return False
+
+def is_number(ck: Checker, t: TypeId) -> bool:
+    k = ck.kind(t)
+    return k == K_INT or k == K_MATH
+
+# Whether a value of type `have` can be used as a `want`. `owned` means it will be stored.
+def fits(ck: Checker, have: TypeId, want: TypeId, owned: bool) -> bool:
+    if have == want or have == TY_BAD or want == TY_BAD:
+        return True
+    a = ck.type(have)
+    b = ck.type(want)
+    if a.kind == K_INT and b.kind == K_INT:
+        return ck.proving or widens(a, b)
+    if ck.proving and is_number(ck, have) and is_number(ck, want):
+        return True
+    return have == TY_STR and want == TY_BYTES and (ck.proving or not owned)
+
+# ---- Locals
+
+def find_local(ck: Checker, name: int) -> int:
+    for i in range(len(ck.locals) - 1, ck.base - 1, -1):
+        if ck.locals[i].name == name and ck.locals[i].visible:
+            return i
+    return -1
+
+def declare(mut ck: Checker, name: int, t: TypeId, kind: int) -> int:
+    ck.locals.append(Local(name, t, kind, True, 0))
+    i = len(ck.locals) - 1
+    ck.set_status(i, SET)
+    return i
+
+# The state after two paths meet.
+def merge(a: Flow, b: Flow) -> Flow:
+    if not a.live:
+        return b.copy()
+    if not b.live:
+        return a.copy()
+    out: list[int] = []
+    for i in range(max(len(a.status), len(b.status))):
+        x = UNSET
+        y = UNSET
+        if i < len(a.status):
+            x = a.status[i]
+        if i < len(b.status):
+            y = b.status[i]
+        if x == y:
+            out.append(x)
+        elif x == MOVED or y == MOVED:
+            out.append(MOVED)
+        else:
+            out.append(UNSET)
+    return Flow(out, True)
+
+# The local at the root of a place such as `a.b[i].c`, or -1.
+def root(ck: Checker, n: int) -> int:
+    diverges
+    x = ck.ast.get(n)
+    if x.kind == N_VAR:
+        return find_local(ck, x.a)
+    if x.kind == N_FIELD or x.kind == N_INDEX:
+        return root(ck, x.a)
+    return -1
+
+# The local and fields that lead to a place, stopping at the first index.
+def path(ck: Checker, n: int) -> list[int]:
+    diverges
+    x = ck.ast.get(n)
+    if x.kind == N_VAR:
+        return [find_local(ck, x.a)]
+    if x.kind == N_FIELD:
+        p = path(ck, x.a)
+        if not through_index(ck, x.a):
+            p.append(x.c)
+        return p
+    if x.kind == N_INDEX:
+        return path(ck, x.a)
+    return []
+
+def through_index(ck: Checker, n: int) -> bool:
+    diverges
+    x = ck.ast.get(n)
+    if x.kind == N_INDEX:
+        return True
+    return x.kind == N_FIELD and through_index(ck, x.a)
+
+# Whether two places may share memory: one path is the start of the other.
+def overlap(a: list[int], b: list[int]) -> bool:
+    if len(a) == 0 or len(b) == 0:
+        return False
+    for i in range(min(len(a), len(b))):
+        if a[i] != b[i]:
+            return False
+    return True
+
+# Checks that `n` is a place this function may change, and returns its type.
+def mutable_place(mut ck: Checker, n: int) -> TypeId:
+    diverges
+    r = root(ck, n)
+    if not 0 <= r < len(ck.locals):
+        t = type_of(ck, n, TY_BAD)
+        if t != TY_BAD:
+            ck.fail(n, "this must be a variable, or part of one, because it gets changed")
+        return TY_BAD
+    v = ck.locals[r]
+    if v.kind == L_PARAM:
+        ck.fail2(n, "`", ck.name(v.name), "` is read-only; declare the parameter as `mut ", ck.name(v.name), "` to change it")
+    elif v.kind == L_LOOP or v.kind == L_BOUND:
+        ck.fail1(n, "the loop variable `", ck.name(v.name), "` can't be changed")
+    elif v.kind == L_GHOST and not ck.proving:
+        ck.fail1(n, "`", ck.name(v.name), "` only exists in proofs")
+    elif v.frozen > 0:
+        ck.fail1(n, "`", ck.name(v.name), "` can't change while a loop is going over it")
+    x = ck.ast.get(n)
+    if x.kind == N_INDEX:
+        whole = type_of(ck, x.a, TY_BAD)
+        if whole == TY_STR:
+            ck.fail(n, "strings can't be changed; use a `list[u8]`")
+    return type_of(ck, n, TY_BAD)
+
+# Takes ownership of the value of `n`, so its old home can't be used any more.
+def consume(mut ck: Checker, n: int, t: TypeId):
+    diverges
+    if ck.proving or t == TY_BAD or is_copy(ck, t):
+        return
+    x = ck.ast.get(n)
+    if x.kind == N_FIELD or x.kind == N_INDEX:
+        ck.fail(n, "this would move part of a value out of it; use `.copy()`")
+        return
+    if x.kind != N_VAR:
+        return
+    i = find_local(ck, x.a)
+    if not 0 <= i < len(ck.locals):
+        return
+    v = ck.locals[i]
+    if v.kind != L_LOCAL:
+        ck.fail2(n, "`", ck.name(v.name), "` is only borrowed here, so it can't be moved; use `", ck.name(v.name), ".copy()`")
+    elif v.frozen > 0:
+        ck.fail1(n, "`", ck.name(v.name), "` can't be moved while a loop is going over it")
+    else:
+        ck.set_status(i, MOVED)
+
+# ---- Expressions
+
+# Types `n` and requires it to fit `want`.
+def check(mut ck: Checker, n: int, want: TypeId, owned: bool) -> TypeId:
+    diverges
+    t = type_of(ck, n, want)
+    if not fits(ck, t, want, owned):
+        if t == TY_STR and want == TY_BYTES:
+            ck.fail(n, "storing a string as a `list[u8]` needs `.copy()`")
+        elif is_number(ck, t) and is_number(ck, want):
+            ck.fail2(n, "a `", type_name(ck, t), "` may not fit here; convert it with `", type_name(ck, want), "(..)`")
+        else:
+            ck.fail2(n, "expected `", type_name(ck, want), "`, but this is `", type_name(ck, t), "`")
+        return TY_BAD
+    if owned:
+        consume(ck, n, t)
+    return t
+
+def condition(mut ck: Checker, n: int):
+    diverges
+    t = type_of(ck, n, TY_BOOL)
+    if t != TY_BOOL and t != TY_BAD:
+        ck.fail1(n, "a condition must be a `bool`, but this is `", type_name(ck, t), "`")
+
+def type_of(mut ck: Checker, n: int, want: TypeId) -> TypeId:
+    diverges
+    effects = ck.effects
+    ck.effects = False
+    x = ck.ast.get(n)
+    if x.kind == N_NOT:
+        ck.effects = effects
+    t = expr_kind(ck, n, x, want, effects)
+    ck.effects = False
+    if 0 <= n < len(ck.info):
+        ck.info[n].type = t
+    return t
+
+# A literal takes its type from what surrounds it.
+def is_literal(ck: Checker, n: int) -> bool:
+    x = ck.ast.get(n)
+    if x.kind == N_STR and 0 <= x.a < len(ck.ast.names):
+        return len(ck.ast.names[x.a]) == 1
+    return x.kind == N_INT
+
+def expr_kind(mut ck: Checker, n: int, x: Node, want: TypeId, effects: bool) -> TypeId:
+    diverges
+    k = x.kind
+    if k == N_INT:
+        if ck.proving:
+            return TY_MATH
+        w = ck.type(want)
+        if w.kind != K_INT:
+            return TY_INT
+        if not literal_fits(x.a, w):
+            ck.fail1(n, "this number doesn't fit in a `", type_name(ck, want), "`")
+            return TY_BAD
+        return want
+    if k == N_BOOL:
+        return TY_BOOL
+    if k == N_STR:
+        # "a" stands for its byte when compared with one.
+        if is_number(ck, want) and is_literal(ck, n):
+            if ck.proving:
+                return TY_MATH
+            return TY_U8
+        return TY_STR
+    if k == N_VAR:
+        return variable(ck, n, x)
+    if k == N_NEG:
+        t = type_of(ck, x.a, want)
+        if t == TY_BAD:
+            return TY_BAD
+        if not arithmetic(ck, n, t):
+            return TY_BAD
+        if ck.kind(t) == K_INT and not ck.type(t).signed:
+            ck.fail1(n, "a `", type_name(ck, t), "` can't be negative")
+            return TY_BAD
+        return t
+    if k == N_NOT:
+        condition(ck, x.a)
+        return TY_BOOL
+    if k == N_AND or k == N_OR or k == N_IMPLIES:
+        condition(ck, x.a)
+        condition(ck, x.b)
+        return TY_BOOL
+    if k == N_BIN:
+        return binary_type(ck, n, x, want)
+    if k == N_CMP:
+        return compare(ck, n, x)
+    if k == N_COND:
+        condition(ck, x.a)
+        t = pair(ck, n, x.b, x.c, want, True)
+        if not ck.proving and not is_copy(ck, t):
+            ck.fail(n, "this would move one of two values; use an `if` statement")
+            return TY_BAD
+        return t
+    if k == N_CALL:
+        return call(ck, n, x, want, effects)
+    if k == N_METHOD:
+        return method(ck, n, x, effects)
+    if k == N_FIELD:
+        return field(ck, n, x)
+    if k == N_INDEX:
+        t = type_of(ck, x.a, TY_BAD)
+        check(ck, x.b, TY_INT, False)
+        return element(ck, n, t, "can't be indexed")
+    if k == N_SLICE:
+        t = type_of(ck, x.a, TY_BAD)
+        if x.b != 0:
+            check(ck, x.b, TY_INT, False)
+        if x.c != 0:
+            check(ck, x.c, TY_INT, False)
+        e = element(ck, n, t, "can't be sliced")
+        if e == TY_BAD:
+            return TY_BAD
+        return t
+    if k == N_LIST:
+        return list_literal(ck, n, x, want)
+    if k == N_ALL or k == N_ANY:
+        return quantifier(ck, x)
+    ck.fail(n, "`range` and `enumerate` only work in `for`")
+    return TY_BAD
+
+# Reports arithmetic on anything that isn't a plain number.
+def arithmetic(mut ck: Checker, n: int, t: TypeId) -> bool:
+    diverges
+    if is_number(ck, t):
+        return True
+    x = ck.type(t)
+    if x.kind == K_NEW and is_number(ck, x.elem):
+        ck.fail2(n, "`", type_name(ck, t), "` is a distinct type; convert it with `", type_name(ck, x.elem), "(..)` to do arithmetic")
+    else:
+        ck.fail1(n, "a `", type_name(ck, t), "` isn't a number")
+    return False
+
+# Inside contracts, machine integers count as unbounded ones.
+def seen_as(ck: Checker, t: TypeId) -> TypeId:
+    if ck.proving and ck.kind(t) == K_INT:
+        return TY_MATH
+    return t
+
+def variable(mut ck: Checker, n: int, x: Node) -> TypeId:
+    diverges
+    i = find_local(ck, x.a)
+    if 0 <= i < len(ck.locals):
+        v = ck.locals[i]
+        ck.refer(n, R_LOCAL, i)
+        s = ck.status(i)
+        if s == MOVED:
+            ck.fail1(n, "`", ck.name(x.a), "` was moved, so it can't be used here; copy it with `.copy()` where it moves")
+            return TY_BAD
+        if s == UNSET:
+            ck.fail1(n, "`", ck.name(x.a), "` may not have a value here")
+            return TY_BAD
+        if v.kind == L_GHOST and not ck.proving:
+            ck.fail1(n, "`", ck.name(x.a), "` only exists in proofs")
+            return TY_BAD
+        return seen_as(ck, v.type)
+    c = find_const(ck, x.a)
+    if 0 <= c < len(ck.consts):
+        ck.refer(n, R_CONST, c)
+        return seen_as(ck, ck.consts[c].type)
+    if ck.ast.name_is(x.a, "result"):
+        ck.fail(n, "`result` only makes sense in `ensures`")
+    else:
+        ck.fail1(n, "there is no variable `", ck.name(x.a), "`")
+    return TY_BAD
+
+# Types two operands that must agree, and returns the type that covers both.
+def pair(mut ck: Checker, n: int, a: int, b: int, want: TypeId, text: bool) -> TypeId:
+    diverges
+    ta = TY_BAD
+    tb = TY_BAD
+    if is_literal(ck, a) and not is_literal(ck, b):
+        tb = type_of(ck, b, want)
+        ta = type_of(ck, a, tb)
+    else:
+        ta = type_of(ck, a, want)
+        tb = type_of(ck, b, ta)
+    if ta == TY_BAD or tb == TY_BAD:
+        return TY_BAD
+    if fits(ck, ta, tb, not text):
+        return tb
+    if fits(ck, tb, ta, not text):
+        return ta
+    ck.fail2(n, "can't mix `", type_name(ck, ta), "` and `", type_name(ck, tb), "`")
+    return TY_BAD
+
+def binary_type(mut ck: Checker, n: int, x: Node, want: TypeId) -> TypeId:
+    diverges
+    if x.c == O_SHL or x.c == O_SHR or x.c == O_POW:
+        t = type_of(ck, x.a, want)
+        s = type_of(ck, x.b, TY_INT)
+        if t == TY_BAD or s == TY_BAD:
+            return TY_BAD
+        if arithmetic(ck, x.a, t):
+            if arithmetic(ck, x.b, s):
+                return t
+        return TY_BAD
+    t = pair(ck, n, x.a, x.b, want, False)
+    if t == TY_BAD:
+        return TY_BAD
+    if x.c == O_ADD and ck.kind(t) == K_LIST:
+        return t
+    if arithmetic(ck, n, t):
+        return t
+    return TY_BAD
+
+def compare(mut ck: Checker, n: int, x: Node) -> TypeId:
+    diverges
+    if x.c == O_IN or x.c == O_NOTIN:
+        t = type_of(ck, x.b, TY_BAD)
+        e = element(ck, x.b, t, "can't be searched with `in`")
+        if e != TY_BAD:
+            check(ck, x.a, e, False)
+        return TY_BOOL
+    t = pair(ck, n, x.a, x.b, TY_BAD, True)
+    if t != TY_BAD and x.c != O_EQ and x.c != O_NE:
+        i = ck.type(t)
+        if not is_number(ck, t) and not (i.kind == K_NEW and is_number(ck, i.elem)):
+            ck.fail1(n, "a `", type_name(ck, t), "` has no order")
+    return TY_BOOL
+
+def field(mut ck: Checker, n: int, x: Node) -> TypeId:
+    diverges
+    t = type_of(ck, x.a, TY_BAD)
+    if t == TY_BAD:
+        return TY_BAD
+    i = ck.type(t)
+    if i.kind == K_CLASS and 0 <= i.ref < len(ck.classes):
+        for j in range(len(ck.classes[i.ref].fields)):
+            f = ck.classes[i.ref].fields[j]
+            if f.name == x.c:
+                ck.refer(n, R_FIELD, j)
+                return seen_as(ck, f.type)
+    ck.fail2(n, "`", type_name(ck, t), "` has no field `", ck.name(x.c), "`")
+    return TY_BAD
+
+def element(mut ck: Checker, n: int, t: TypeId, problem: str) -> TypeId:
+    diverges
+    x = ck.type(t)
+    if x.kind == K_LIST:
+        return seen_as(ck, x.elem)
+    if x.kind == K_STR:
+        return seen_as(ck, TY_U8)
+    if t != TY_BAD:
+        ck.fail2(n, "a `", type_name(ck, t), "` ", problem, "")
+    return TY_BAD
+
+def list_literal(mut ck: Checker, n: int, x: Node, want: TypeId) -> TypeId:
+    diverges
+    elem = TY_BAD
+    if ck.kind(want) == K_LIST:
+        elem = ck.type(want).elem
+    if x.a == 0:
+        if elem == TY_BAD:
+            ck.fail(n, "an empty list needs a type, as in `xs: list[int] = []`")
+            return TY_BAD
+        return want
+    m = x.a
+    while m != 0:
+        diverges
+        t = check(ck, m, elem, True)
+        if elem == TY_BAD:
+            elem = t
+            if t == TY_MATH:
+                elem = TY_INT
+        if t == TY_BAD or t == TY_NONE:
+            if t == TY_NONE:
+                ck.fail(m, "this has no value")
+            return TY_BAD
+        m = ck.ast.get(m).next
+    return list_of(ck, elem)
+
+def quantifier(mut ck: Checker, x: Node) -> TypeId:
+    diverges
+    d = ck.ast.get(x.b)
+    t = TY_BAD
+    if d.kind == N_RANGE:
+        t = pair(ck, x.b, d.a, d.b, TY_BAD, False)
+        if t != TY_BAD:
+            if not arithmetic(ck, x.b, t):
+                t = TY_BAD
+    else:
+        whole = type_of(ck, x.b, TY_BAD)
+        t = element(ck, x.b, whole, "has no elements to go through")
+    i = declare(ck, x.a, t, L_BOUND)
+    ck.refer(x.b, R_LOCAL, i)
+    condition(ck, x.c)
+    if 0 <= i < len(ck.locals):
+        ck.locals[i].visible = False
+    return TY_BOOL
+
+def chain(ck: Checker, first: int) -> list[int]:
+    diverges
+    out: list[int] = []
+    n = first
+    while n != 0:
+        diverges
+        out.append(n)
+        n = ck.ast.get(n).next
+    return out
+
+def count_args(mut ck: Checker, n: int, name: list[u8], have: int, need: int) -> bool:
+    if have == need:
+        return True
+    if have < need:
+        ck.fail1(n, "`", name, "` is missing arguments")
+    else:
+        ck.fail1(n, "`", name, "` has too many arguments")
+    return False
+
+def builtin(ck: Checker, id: int) -> int:
+    names = ["", "len", "old", "min", "max", "abs", "wrapping_add", "wrapping_sub", "wrapping_mul", "permutation",
+        "read_input", "read_file", "write_file", "run", "args", "print", "write", "ord"]
+    for i, s in enumerate(names):
+        if i > 0 and ck.ast.name_is(id, s):
+            return i
+    return 0
+
+def call(mut ck: Checker, n: int, x: Node, want: TypeId, effects: bool) -> TypeId:
+    diverges
+    args = chain(ck, x.b)
+    b = builtin(ck, x.a)
+    if b != 0:
+        ck.refer(n, R_BUILTIN, b)
+        return builtin_call(ck, n, x, b, args, want, effects)
+    to = scalar_type(ck, x.a)
+    if to != TY_BAD:
+        ck.refer(n, R_CAST, 0)
+        if not count_args(ck, n, ck.name(x.a), len(args), 1):
+            return TY_BAD
+        return cast(ck, n, args[0], to)
+    d = find_new(ck, x.a)
+    if 0 <= d < len(ck.news):
+        ck.refer(n, R_CAST, 0)
+        if not count_args(ck, n, ck.name(x.a), len(args), 1):
+            return TY_BAD
+        t = ck.news[d].type
+        check(ck, args[0], ck.type(t).elem, True)
+        return t
+    c = find_class(ck, x.a)
+    if 0 <= c < len(ck.classes):
+        ck.refer(n, R_CLASS, c)
+        fields = ck.classes[c].fields.copy()
+        if count_args(ck, n, ck.name(x.a), len(args), len(fields)):
+            for i, a in enumerate(args):
+                check(ck, a, fields[i].type, True)
+        return ck.classes[c].type
+    f = find_func(ck, x.a, -1)
+    if f < 0:
+        ck.fail1(n, "there is no function `", ck.name(x.a), "`")
+        for a in args:
+            type_of(ck, a, TY_BAD)
+        return TY_BAD
+    return user_call(ck, n, f, args, effects)
+
+# Between a distinct type and its base, or between machine integers.
+def cast(mut ck: Checker, n: int, a: int, to: TypeId) -> TypeId:
+    diverges
+    t = type_of(ck, a, to)
+    if t == TY_BAD:
+        # A literal that doesn't fit, or an error inside.
+        return seen_as(ck, to)
+    from_base = t
+    if ck.kind(t) == K_NEW:
+        from_base = ck.type(t).elem
+    if from_base == to or (is_number(ck, from_base) and is_number(ck, to)):
+        return seen_as(ck, to)
+    ck.fail2(n, "a `", type_name(ck, t), "` can't become a `", type_name(ck, to), "`")
+    return TY_BAD
+
+def need_effects(mut ck: Checker, n: int, effects: bool):
+    if ck.proving:
+        ck.fail(n, "contracts and proofs can't change anything")
+    elif not effects:
+        ck.fail(n, "this call changes its arguments, so it needs its own statement, as in `x = f(..)`")
+
+def builtin_call(mut ck: Checker, n: int, x: Node, b: int, args: list[int], want: TypeId, effects: bool) -> TypeId:
+    diverges
+    name = ck.name(x.a)
+    if b == B_PRINT:
+        if ck.proving:
+            ck.fail(n, "contracts and proofs can't print")
+        for a in args:
+            t = type_of(ck, a, TY_BAD)
+            if t != TY_BAD and t != TY_BOOL and t != TY_STR and not is_number(ck, t):
+                if t == TY_BYTES:
+                    ck.fail(a, "`print` can't show a `list[u8]`; use `write` to output it as text")
+                else:
+                    ck.fail1(a, "`print` can't show a `", type_name(ck, t), "`")
+        return TY_NONE
+    need = 1
+    if b == B_READ_INPUT or b == B_ARGS:
+        need = 0
+    elif b == B_MIN or b == B_MAX or b == B_PERMUTATION or B_WRAP_ADD <= b <= B_WRAP_MUL:
+        need = 2
+    elif b == B_READ_FILE or b == B_WRITE_FILE or b == B_RUN:
+        need = 2
+    if not count_args(ck, n, name, len(args), need):
+        return TY_BAD
+    if b == B_LEN:
+        t = type_of(ck, args[0], TY_BAD)
+        element(ck, n, t, "has no length")
+        return seen_as(ck, TY_INT)
+    if b == B_ORD:
+        if not is_literal(ck, args[0]) or ck.ast.get(args[0]).kind != N_STR:
+            ck.fail(n, "`ord` needs a one-character string literal")
+        type_of(ck, args[0], TY_U8)
+        return seen_as(ck, TY_INT)
+    if b == B_OLD:
+        if not ck.olds:
+            ck.fail(n, "`old` only makes sense in `ensures`, loop invariants and assertions")
+            return TY_BAD
+        return type_of(ck, args[0], want)
+    if b == B_ABS:
+        t = type_of(ck, args[0], want)
+        if t != TY_BAD:
+            if not arithmetic(ck, n, t):
+                return TY_BAD
+        return t
+    if need == 2 and b <= B_WRAP_MUL:
+        t = pair(ck, n, args[0], args[1], want, False)
+        if t != TY_BAD:
+            if not arithmetic(ck, n, t):
+                return TY_BAD
+        return t
+    if b == B_PERMUTATION:
+        if not ck.proving:
+            ck.fail(n, "`permutation` only works in contracts and proofs")
+        t = type_of(ck, args[0], TY_BAD)
+        element(ck, args[0], t, "isn't a list")
+        check(ck, args[1], t, False)
+        return TY_BOOL
+    # The rest talk to the outside world.
+    if ck.proving:
+        ck.fail1(n, "contracts and proofs can't call `", name, "`")
+        return TY_BAD
+    if b == B_READ_INPUT:
+        return TY_BYTES
+    if b == B_ARGS:
+        return list_of(ck, TY_BYTES)
+    if b == B_WRITE:
+        check(ck, args[0], TY_BYTES, False)
+        return TY_NONE
+    first = TY_BYTES
+    if b == B_RUN:
+        first = list_of(ck, TY_BYTES)
+    check(ck, args[0], first, False)
+    if b == B_WRITE_FILE:
+        check(ck, args[1], TY_BYTES, False)
+        return TY_BOOL
+    need_effects(ck, n, effects)
+    t = mutable_place(ck, args[1])
+    if t != TY_BYTES and t != TY_BAD:
+        ck.fail1(args[1], "expected `list[u8]`, but this is `", type_name(ck, t), "`")
+    if overlap(path(ck, args[0]), path(ck, args[1])):
+        ck.fail(n, "the same list can't be both the input and the output")
+    if b == B_RUN:
+        return TY_INT
+    return TY_BOOL
+
+def method(mut ck: Checker, n: int, x: Node, effects: bool) -> TypeId:
+    diverges
+    t = type_of(ck, x.a, TY_BAD)
+    args = chain(ck, x.b)
+    i = ck.type(t)
+    if t == TY_BAD:
+        for a in args:
+            type_of(ck, a, TY_BAD)
+        return TY_BAD
+    name = ck.name(x.c)
+    if i.kind == K_CLASS:
+        f = find_func(ck, x.c, i.ref)
+        if f >= 0:
+            all_args = [x.a]
+            for a in args:
+                all_args.append(a)
+            return user_call(ck, n, f, all_args, effects)
+    if name == "copy" and i.kind != K_NEW:
+        ck.refer(n, R_BUILTIN, B_COPY)
+        count_args(ck, n, name, len(args), 0)
+        if t == TY_STR:
+            return TY_BYTES
+        return t
+    if i.kind == K_LIST and name == "append":
+        ck.refer(n, R_BUILTIN, B_APPEND)
+        need_effects(ck, n, effects)
+        if count_args(ck, n, name, len(args), 1):
+            check(ck, args[0], i.elem, True)
+        mutable_place(ck, x.a)
+        return TY_NONE
+    if i.kind == K_LIST and name == "pop":
+        ck.refer(n, R_BUILTIN, B_POP)
+        need_effects(ck, n, effects)
+        count_args(ck, n, name, len(args), 0)
+        mutable_place(ck, x.a)
+        return i.elem
+    ck.fail2(n, "a `", type_name(ck, t), "` has no method `", name, "`")
+    return TY_BAD
+
+def user_call(mut ck: Checker, n: int, f: int, args: list[int], effects: bool) -> TypeId:
+    diverges
+    if not 0 <= f < len(ck.funcs):
+        return TY_BAD
+    fi = ck.funcs[f].copy()
+    ck.refer(n, R_FUNC, f)
+    name = ck.name(fi.name)
+    if fi.kind == N_DEF and ck.proving:
+        ck.fail1(n, "contracts and proofs can only call `spec` functions, and `", name, "` isn't one")
+        return fi.ret
+    if fi.kind == N_SPEC and not ck.proving:
+        ck.fail1(n, "`", name, "` only exists in proofs, so running code can't call it")
+        return fi.ret
+    if not count_args(ck, n, name, len(args), len(fi.params)):
+        return seen_as(ck, fi.ret)
+    changes = False
+    for i, a in enumerate(args):
+        p = fi.params[i]
+        if p.mutable:
+            changes = True
+            t = mutable_place(ck, a)
+            if t != p.type and t != TY_BAD and p.type != TY_BAD:
+                ck.fail2(a, "expected `", type_name(ck, p.type), "`, but this is `", type_name(ck, t), "`")
+        else:
+            check(ck, a, p.type, False)
+    if changes:
+        need_effects(ck, n, effects)
+        for i, a in enumerate(args):
+            for j, b in enumerate(args):
+                if i != j and fi.params[i].mutable and (fi.params[j].mutable or not is_copy(ck, fi.params[j].type)):
+                    if overlap(path(ck, a), path(ck, b)):
+                        ck.fail1(b, "`", name, "` may change this, so it can't also be passed as another argument")
+    return seen_as(ck, fi.ret)
+
+# ---- Statements
+
+def in_ghost(mut ck: Checker, n: int, want: TypeId):
+    diverges
+    before = ck.proving
+    ck.proving = True
+    if want == TY_BOOL:
+        condition(ck, n)
+    else:
+        check(ck, n, want, False)
+    ck.proving = before
+
+def check_block(mut ck: Checker, first: int, context: int):
+    diverges
+    clauses = True
+    dead = False
+    n = first
+    while n != 0:
+        diverges
+        x = ck.ast.get(n)
+        if N_REQUIRES <= x.kind <= N_DIVERGES:
+            clause_check(ck, n, x, context, clauses)
+        else:
+            clauses = False
+            if not ck.flow.live and not dead:
+                ck.fail(n, "this code can never run")
+                dead = True
+            # Dead code still gets checked, as if it could run.
+            ck.flow.live = True
+            stmt_check(ck, n, x)
+            if dead:
+                ck.flow.live = False
+        n = x.next
+
+def clause_check(mut ck: Checker, n: int, x: Node, context: int, leading: bool):
+    diverges
+    ok = context != C_PLAIN
+    if x.kind == N_REQUIRES or x.kind == N_ENSURES:
+        ok = context == C_FUNC
+    if x.kind == N_INVARIANT:
+        ok = context == C_LOOP
+    if not ok or not leading:
+        if x.kind == N_REQUIRES or x.kind == N_ENSURES:
+            ck.fail(n, "this belongs at the top of a function")
+        elif x.kind == N_INVARIANT:
+            ck.fail(n, "this belongs at the top of a loop")
+        else:
+            ck.fail(n, "this belongs at the top of a function or loop")
+        return
+    before = ck.olds
+    if context == C_FUNC:
+        ck.olds = x.kind == N_ENSURES
+    result = -1
+    if x.kind == N_ENSURES and 0 <= ck.fn < len(ck.funcs):
+        if ck.funcs[ck.fn].ret != TY_NONE:
+            id = ck.ast.intern("result")
+            result = declare(ck, id, ck.funcs[ck.fn].ret, L_BOUND)
+    if x.kind == N_DECREASES:
+        for e in chain(ck, x.a):
+            in_ghost(ck, e, TY_INT)
+    elif x.kind != N_DIVERGES:
+        in_ghost(ck, x.a, TY_BOOL)
+        if ck.ast.get(x.a).next != 0:
+            ck.fail(n, "write one condition per line")
+    if 0 <= result < len(ck.locals):
+        ck.locals[result].visible = False
+    ck.olds = before
+
+def stmt_check(mut ck: Checker, n: int, x: Node):
+    diverges
+    k = x.kind
+    if 0 <= ck.fn < len(ck.funcs):
+        if ck.funcs[ck.fn].kind == N_SPEC and k != N_ASSIGN and k != N_IF and k != N_RETURN and k != N_PASS:
+            ck.fail(n, "a `spec` function can only use `if`, `return` and simple variables")
+            return
+    if k == N_ASSIGN:
+        assign(ck, x)
+    elif k == N_GHOST:
+        before = ck.proving
+        ck.proving = True
+        t = type_of(ck, x.b, TY_BAD)
+        set_variable(ck, x.a, t, L_GHOST)
+        ck.proving = before
+    elif k == N_MULTI:
+        multi(ck, n, x)
+    elif k == N_AUG:
+        t = mutable_place(ck, x.a)
+        if t != TY_BAD:
+            if arithmetic(ck, x.a, t):
+                check(ck, x.b, t, False)
+    elif k == N_IF:
+        ck.effects = True
+        condition(ck, x.a)
+        start = ck.flow.copy()
+        check_block(ck, x.b, C_PLAIN)
+        then = ck.flow.copy()
+        ck.flow = start
+        check_block(ck, x.c, C_PLAIN)
+        ck.flow = merge(then, ck.flow)
+    elif k == N_WHILE:
+        ck.entries.append(ck.flow.copy())
+        ck.effects = True
+        condition(ck, x.a)
+        c = ck.ast.get(x.a)
+        loop(ck, n, x.b, c.kind == N_BOOL and c.a == 1)
+    elif k == N_FOR:
+        for_check(ck, n, x)
+    elif k == N_BREAK or k == N_CONTINUE:
+        if len(ck.breaks) == 0:
+            ck.fail(n, "this only works inside a loop")
+            return
+        if k == N_BREAK:
+            b = ck.breaks.pop()
+            ck.breaks.append(merge(b, ck.flow))
+        else:
+            back_edge(ck, n)
+        ck.flow.live = False
+    elif k == N_RETURN:
+        return_check(ck, n, x)
+        ck.flow.live = False
+    elif k == N_ASSERT or k == N_ASSUME:
+        before = ck.olds
+        ck.olds = True
+        in_ghost(ck, x.a, TY_BOOL)
+        ck.olds = before
+    elif k == N_EXPR:
+        expression_statement(ck, x)
+
+def expression_statement(mut ck: Checker, x: Node):
+    diverges
+    e = ck.ast.get(x.a)
+    if e.kind != N_CALL and e.kind != N_METHOD:
+        type_of(ck, x.a, TY_BAD)
+        ck.fail(x.a, "this value is never used")
+        return
+    before = ck.proving
+    if e.kind == N_CALL:
+        f = find_func(ck, e.a, -1)
+        if 0 <= f < len(ck.funcs):
+            if ck.funcs[f].kind == N_LEMMA:
+                ck.proving = True
+    ck.effects = True
+    type_of(ck, x.a, TY_BAD)
+    ck.proving = before
+
+def return_check(mut ck: Checker, n: int, x: Node):
+    diverges
+    ret = TY_NONE
+    if 0 <= ck.fn < len(ck.funcs):
+        ret = ck.funcs[ck.fn].ret
+    if x.a == 0:
+        if ret != TY_NONE:
+            ck.fail1(n, "this function must return a `", type_name(ck, ret), "`")
+    elif ret == TY_NONE:
+        ck.fail(n, "this function has no return type, so it can't return a value")
+    else:
+        ck.effects = True
+        check(ck, x.a, ret, True)
+
+# Checks the value's type and gives the variable at `target` that value.
+def set_variable(mut ck: Checker, target: int, t: TypeId, kind: int):
+    diverges
+    x = ck.ast.get(target)
+    if x.kind != N_VAR:
+        ck.fail(target, "only a variable can go here")
+        return
+    i = find_local(ck, x.a)
+    if 0 <= i < len(ck.locals):
+        v = ck.locals[i]
+        ck.refer(target, R_LOCAL, i)
+        if (v.kind == L_GHOST) != (kind == L_GHOST):
+            ck.fail1(target, "`", ck.name(x.a), "` can't be both a ghost and an ordinary variable")
+        elif v.kind == L_PARAM:
+            ck.fail1(target, "the parameter `", ck.name(x.a), "` is read-only; use a new variable")
+        elif v.kind == L_LOOP and ck.status(i) == UNSET:
+            ck.fail1(target, "`", ck.name(x.a), "` was already a loop variable in this function; use another name")
+        elif v.kind == L_LOOP or v.kind == L_BOUND:
+            ck.fail1(target, "the loop variable `", ck.name(x.a), "` can't be changed")
+        elif v.frozen > 0:
+            ck.fail1(target, "`", ck.name(x.a), "` can't change while a loop is going over it")
+        ck.set_status(i, SET)
+        return
+    if find_const(ck, x.a) >= 0:
+        ck.fail1(target, "`", ck.name(x.a), "` is a constant")
+        return
+    if t == TY_NONE:
+        ck.fail(target, "this has no value to store")
+    i = declare(ck, x.a, t, kind)
+    ck.refer(target, R_LOCAL, i)
+
+def existing_type(ck: Checker, target: int) -> TypeId:
+    x = ck.ast.get(target)
+    i = find_local(ck, x.a)
+    if x.kind == N_VAR and 0 <= i < len(ck.locals):
+        return ck.locals[i].type
+    return TY_BAD
+
+def assign(mut ck: Checker, x: Node):
+    diverges
+    target = ck.ast.get(x.a)
+    if target.kind == N_VAR:
+        want = existing_type(ck, x.a)
+        if x.c != 0:
+            t = resolve_type(ck, x.c)
+            if want != TY_BAD and t != want:
+                ck.fail1(x.a, "this variable already has type `", type_name(ck, want), "`")
+            want = t
+        ck.effects = True
+        have = check(ck, x.b, want, True)
+        if want == TY_BAD:
+            want = have
+        set_variable(ck, x.a, want, L_LOCAL)
+        return
+    if target.kind != N_FIELD and target.kind != N_INDEX:
+        ck.fail(x.a, "this can't be assigned to")
+        return
+    if x.c != 0:
+        ck.fail(x.a, "only a new variable can have a type")
+    t = mutable_place(ck, x.a)
+    ck.effects = True
+    check(ck, x.b, t, True)
+
+def multi(mut ck: Checker, n: int, x: Node):
+    diverges
+    targets = chain(ck, x.a)
+    values = chain(ck, x.b)
+    if len(targets) != len(values):
+        ck.fail(n, "both sides need the same number of values")
+        return
+    found: list[TypeId] = []
+    for i, v in enumerate(values):
+        want = existing_type(ck, targets[i])
+        k = ck.ast.get(targets[i]).kind
+        if k == N_FIELD or k == N_INDEX:
+            want = mutable_place(ck, targets[i])
+        have = check(ck, v, want, False)
+        if not is_copy(ck, have):
+            ck.fail(v, "this value would move; assign it on its own line")
+        if want == TY_BAD:
+            want = have
+        found.append(want)
+    for i, t in enumerate(targets):
+        k = ck.ast.get(t).kind
+        if k != N_FIELD and k != N_INDEX:
+            set_variable(ck, t, found[i], L_LOCAL)
+
+# Anything moved inside a loop would be missing on the next iteration.
+def back_edge(mut ck: Checker, n: int):
+    diverges
+    if not ck.flow.live or len(ck.entries) == 0:
+        return
+    entry = ck.entries[-1].copy()
+    for i, s in enumerate(entry.status):
+        if i < len(ck.flow.status) and 0 <= ck.base + i < len(ck.locals):
+            if s == SET and ck.flow.status[i] == MOVED:
+                ck.fail1(n, "`", ck.name(ck.locals[ck.base + i].name), "` is moved in this loop, so it's gone the next time around; use `.copy()`")
+
+# The body of a loop, whose starting state is already in `entries`.
+def loop(mut ck: Checker, n: int, body: int, forever: bool):
+    diverges
+    head = ck.flow.copy()
+    ck.breaks.append(Flow([], False))
+    before = ck.olds
+    ck.olds = True
+    check_block(ck, body, C_LOOP)
+    ck.olds = before
+    back_edge(ck, n)
+    if len(ck.breaks) > 0 and len(ck.entries) > 0:
+        out = ck.breaks.pop()
+        ck.entries.pop()
+        if forever:
+            head.live = False
+        ck.flow = merge(out, head)
+
+def loop_variable(mut ck: Checker, n: int, name: int, t: TypeId) -> int:
+    diverges
+    i = find_local(ck, name)
+    if 0 <= i < len(ck.locals):
+        if ck.locals[i].kind == L_LOOP and ck.locals[i].type == t and ck.status(i) != SET:
+            ck.set_status(i, SET)
+            return i
+        ck.fail1(n, "there is already a variable `", ck.name(name), "` here; use another name")
+    return declare(ck, name, t, L_LOOP)
+
+def for_check(mut ck: Checker, n: int, x: Node):
+    diverges
+    it = ck.ast.get(x.b)
+    over = -1
+    index = -1
+    t = TY_BAD
+    if it.kind == N_RANGE:
+        t = pair(ck, x.b, it.a, it.b, TY_BAD, False)
+        if t != TY_BAD:
+            if not arithmetic(ck, x.b, t):
+                t = TY_BAD
+    else:
+        source = x.b
+        if it.kind == N_ENUM:
+            source = it.b
+        whole = type_of(ck, source, TY_BAD)
+        t = element(ck, source, whole, "has no elements to go through")
+        over = root(ck, source)
+    if it.kind == N_ENUM:
+        index = loop_variable(ck, n, it.a, seen_as(ck, TY_INT))
+        ck.refer(x.b, R_LOCAL, index)
+    var = loop_variable(ck, n, x.a, t)
+    ck.refer(n, R_LOCAL, var)
+    if 0 <= over < len(ck.locals):
+        ck.locals[over].frozen += 1
+    ck.entries.append(ck.flow.copy())
+    loop(ck, n, x.c, False)
+    if 0 <= over < len(ck.locals):
+        ck.locals[over].frozen -= 1
+    ck.set_status(var, UNSET)
+    if index >= 0:
+        ck.set_status(index, UNSET)
+
+# ---- Items
+
+def taken(mut ck: Checker, n: int, name: int):
+    if builtin(ck, name) != 0 or scalar_type(ck, name) != TY_BAD or ck.ast.name_is(name, "list"):
+        ck.fail1(n, "`", ck.name(name), "` is built in, so it can't be redefined")
+    elif find_class(ck, name) >= 0 or find_new(ck, name) >= 0 or find_func(ck, name, -1) >= 0 or find_const(ck, name) >= 0:
+        ck.fail1(n, "`", ck.name(name), "` is already defined")
+
+def add_function(mut ck: Checker, n: int, x: Node, owner: int):
+    diverges
+    if owner < 0:
+        taken(ck, n, x.a)
+    elif find_func(ck, x.a, owner) >= 0 or ck.ast.name_is(x.a, "copy"):
+        ck.fail1(n, "this class already has a method `", ck.name(x.a), "`")
+    params: list[Param] = []
+    for p in chain(ck, x.b):
+        q = ck.ast.get(p)
+        t = TY_BAD
+        if q.b != 0:
+            t = resolve_type(ck, q.b)
+        elif 0 <= owner < len(ck.classes):
+            t = ck.classes[owner].type
+        else:
+            ck.fail(p, "a parameter can't be `None`")
+        for old_param in params:
+            if old_param.name == q.a:
+                ck.fail1(p, "there are two parameters called `", ck.name(q.a), "`")
+        if q.c == 1 and x.kind != N_DEF:
+            ck.fail(p, "only ordinary functions can change their arguments")
+        params.append(Param(q.a, t, q.c == 1))
+    if owner >= 0:
+        ok = False
+        if len(params) > 0:
+            ok = ck.ast.name_is(params[0].name, "self")
+        if not ok:
+            ck.fail(n, "a method's first parameter must be `self` or `mut self`")
+    ret = resolve_type(ck, x.d)
+    if x.kind == N_SPEC and ret == TY_NONE:
+        ck.fail(n, "a `spec` function must return something")
+    if x.kind == N_LEMMA and ret != TY_NONE:
+        ck.fail(n, "a lemma can't return anything; state what it proves with `ensures`")
+    ck.funcs.append(FuncInfo(x.a, owner, x.kind, n, params, ret, 0, 0))
+
+# Constants are literals, other constants, conversions and arithmetic on them.
+def is_constant(ck: Checker, n: int) -> bool:
+    diverges
+    x = ck.ast.get(n)
+    if x.kind == N_INT or x.kind == N_BOOL or x.kind == N_STR or x.kind == N_VAR:
+        return True
+    if x.kind == N_NEG or x.kind == N_NOT:
+        return is_constant(ck, x.a)
+    if x.kind == N_BIN:
+        return is_constant(ck, x.a) and is_constant(ck, x.b)
+    if x.kind == N_CALL and x.b != 0:
+        return (scalar_type(ck, x.a) != TY_BAD or find_new(ck, x.a) >= 0) and is_constant(ck, x.b)
+    return False
+
+def declare_types(mut ck: Checker, items: list[int]):
+    diverges
+    for n in items:
+        x = ck.ast.get(n)
+        if x.kind == N_CLASS:
+            taken(ck, n, x.a)
+            ck.types.append(TypeInfo(K_CLASS, TY_BAD, len(ck.classes), 0, False))
+            ck.classes.append(ClassInfo(x.a, n, TypeId(len(ck.types) - 1), []))
+        elif x.kind == N_NEWTYPE:
+            taken(ck, n, x.a)
+            base = scalar_type(ck, ck.ast.get(x.b).a)
+            if ck.ast.get(x.b).kind != N_TNAME or base == TY_BAD:
+                ck.fail(n, "a distinct type must be based on an integer type, `bool` or `str`")
+                base = TY_BAD
+            ck.types.append(TypeInfo(K_NEW, base, len(ck.news), 0, False))
+            ck.news.append(NewType(x.a, TypeId(len(ck.types) - 1)))
+
+def declare_fields(mut ck: Checker, c: int, n: int):
+    diverges
+    fields: list[Field] = []
+    for m in chain(ck, ck.ast.get(n).b):
+        x = ck.ast.get(m)
+        if x.kind == N_FIELDDEF:
+            for f in fields:
+                if f.name == x.a:
+                    ck.fail1(m, "there are two fields called `", ck.name(x.a), "`")
+            if x.b == 0:
+                ck.fail(m, "a field can't be `None`")
+            t = resolve_type(ck, x.b)
+            fields.append(Field(x.a, t))
+    if len(fields) == 0:
+        ck.fail(n, "a class needs at least one field")
+    if 0 <= c < len(ck.classes):
+        ck.classes[c].fields = fields
+
+def declare_items(mut ck: Checker, items: list[int]):
+    diverges
+    c = 0
+    for n in items:
+        x = ck.ast.get(n)
+        if x.kind == N_CLASS:
+            declare_fields(ck, c, n)
+            c += 1
+    for i in range(len(ck.classes)):
+        for f in ck.classes[i].fields.copy():
+            if holds(ck, f.type, i, len(ck.types) + 1):
+                ck.fail1(ck.classes[i].node, "`", ck.name(f.name), "` makes this class contain itself; store an index into a list instead")
+                # Drop the fields, so that later passes can walk every type.
+                ck.classes[i].fields = []
+                break
+    c = 0
+    for n in items:
+        x = ck.ast.get(n)
+        if x.kind == N_CLASS:
+            for m in chain(ck, x.b):
+                y = ck.ast.get(m)
+                if N_DEF <= y.kind <= N_LEMMA:
+                    add_function(ck, m, y, c)
+            c += 1
+        elif N_DEF <= x.kind <= N_LEMMA:
+            add_function(ck, n, x, -1)
+        elif x.kind == N_CONST:
+            taken(ck, n, x.a)
+            t = type_of(ck, x.b, TY_BAD)
+            if not is_constant(ck, x.b):
+                ck.fail(x.b, "a constant's value must be known when compiling")
+            ck.consts.append(Const(x.a, x.b, t))
+
+def check_function(mut ck: Checker, f: int):
+    diverges
+    if not 0 <= f < len(ck.funcs):
+        return
+    fi = ck.funcs[f].copy()
+    ck.fn = f
+    ck.base = len(ck.locals)
+    ck.flow = Flow([], True)
+    ck.proving = fi.kind != N_DEF
+    for p in fi.params:
+        kind = L_PARAM
+        if p.mutable:
+            kind = L_MUT
+        declare(ck, p.name, p.type, kind)
+    check_block(ck, ck.ast.get(fi.node).c, C_FUNC)
+    if ck.flow.live and fi.ret != TY_NONE and fi.ret != TY_BAD:
+        ck.fail1(fi.node, "this function can end without returning a `", type_name(ck, fi.ret), "`")
+    if fi.owner < 0 and ck.ast.name_is(fi.name, "main"):
+        if len(fi.params) > 0 or (fi.ret != TY_NONE and fi.ret != TY_INT):
+            ck.fail(fi.node, "`main` takes no parameters and returns nothing or an `int`")
+    ck.funcs[f].first_local = ck.base
+    ck.funcs[f].end_local = len(ck.locals)
+    ck.proving = False
+    ck.fn = -1
+
+def check_invariants(mut ck: Checker, c: int):
+    diverges
+    if not 0 <= c < len(ck.classes):
+        return
+    ck.base = len(ck.locals)
+    ck.flow = Flow([], True)
+    id = ck.ast.intern("self")
+    declare(ck, id, ck.classes[c].type, L_PARAM)
+    for m in chain(ck, ck.ast.get(ck.classes[c].node).b):
+        x = ck.ast.get(m)
+        if x.kind == N_INVARIANT:
+            in_ghost(ck, x.a, TY_BOOL)
+
+def check_program(ast: Ast, first: int) -> Checker:
+    diverges
+    info: list[Info] = []
+    for i in range(len(ast.nodes)):
+        info.append(Info(TY_BAD, R_NONE, 0))
+    ck = Checker(ast.copy(), info, first_types(), [], [], [], [], [], [], Flow([], True), [], [], -1, 0, False, False, False)
+    items = chain(ck, first)
+    declare_types(ck, items)
+    declare_items(ck, items)
+    for i in range(len(ck.classes)):
+        check_invariants(ck, i)
+    for i in range(len(ck.funcs)):
+        check_function(ck, i)
+    return ck

@@ -1,0 +1,173 @@
+# Every line marked `#!` must be rejected with a message containing that text, and no other line may be.
+
+type UserId = int
+type OrderId = int
+type Name = str
+type Grid = list[int]                       #! must be based on
+
+class Point:
+    x: int
+    y: int
+
+class Bag:
+    items: list[int]
+    size: int
+
+class Tree:                                 #! contain itself
+    kids: list[Tree]
+
+LIMIT = 10
+START = UserId(1)
+
+def len(x: int) -> int:                     #! is built in
+    return x
+
+def find_order(id: OrderId) -> bool:
+    return id == OrderId(3)
+
+def distinct(u: UserId, o: OrderId, n: Name) -> int:
+    a = find_order(o)
+    b = find_order(u)                       #! expected `OrderId`, but this is `UserId`
+    c = find_order(3)                       #! expected `OrderId`, but this is `int`
+    d = find_order(OrderId(3))
+    e = u == o                              #! can't mix `UserId` and `OrderId`
+    f = u + 1                               #! can't mix
+    g = u + u                               #! distinct type; convert it with `int(..)`
+    h = u < START
+    k = OrderId(u)                          #! expected `int`, but this is `UserId`
+    m = OrderId(int(u))
+    p = str(n) == "bob"
+    return int(u) + 1
+
+def strong(n: int, b: u8, t: bool, s: str) -> int:
+    if n:                                   #! a condition must be a `bool`
+        pass
+    while not n:                            #! a condition must be a `bool`
+        pass
+    a = n + t                               #! can't mix `int` and `bool`
+    c = s + 1                               #! can't mix `str` and `int`
+    d = n + b
+    e: u8 = n                               #! convert it with `u8(..)`
+    f: u8 = u8(n)
+    g: u8 = 256                             #! doesn't fit in a `u8`
+    h = n == t                              #! can't mix
+    k = b == "a"
+    m = -b                                  #! can't be negative
+    o = t < t                               #! has no order
+    q = 5
+    q = "text"                              #! expected `int`, but this is `str`
+    return s                                #! expected `int`, but this is `str`
+
+def takes(mut a: list[int], b: list[int]):
+    for x in b:
+        a.append(x)
+
+def bump(mut p: Point):
+    p.x += 1
+
+def moves(xs: list[int], mut out: list[int]):
+    a = [1, 2]
+    b = a
+    a.append(3)                             #! was moved
+    c = b.copy()
+    b.append(3)
+    d = xs                                  #! only borrowed here
+    e = out                                 #! only borrowed here
+    bag = Bag(b, 2)
+    f = bag.items                           #! would move part of a value
+    n = len(b)                              #! was moved
+    p = Point(1, 2)
+    q = p
+    p.x = 5
+
+def move_in_loop():
+    a = [1]
+    all_of: list[list[int]] = []
+    for i in range(3):                      #! is moved in this loop
+        all_of.append(a)
+
+def move_in_branch(t: bool):
+    a = [1]
+    if t:
+        b = a
+    a.append(2)                             #! was moved
+
+def borrows(xs: list[int], mut ys: list[int], mut bag: Bag):
+    takes(ys, xs)
+    takes(ys, ys)                           #! may change this
+    takes(xs, ys)                           #! `xs` is read-only
+    takes(bag.items, ys)
+    takes(ys, bag.items)
+    takes(bag.items, bag.items)             #! may change this
+    takes([1], ys)                          #! must be a variable
+    xs.append(1)                            #! is read-only
+    xs = [1]                                #! is read-only
+    for y in ys:
+        ys.append(y)                        #! can't change while a loop
+    for i in range(3):
+        i = 4                               #! loop variable `i` can't be changed
+    k = ys.pop() + 1                        #! needs its own statement
+
+def flow(t: bool) -> int:
+    if t:
+        a = 1
+    b = a                                   #! may not have a value
+    for i in range(3):
+        c = i
+    d = c                                   #! may not have a value
+    e = i                                   #! may not have a value
+    while True:
+        f = 1
+        break
+    g = f
+    return 1
+    g = 2                                   #! can never run
+
+def missing(t: bool) -> int:                #! can end without returning
+    if t:
+        return 1
+
+def endless() -> int:
+    while True:
+        pass
+
+spec def double(n: int) -> int:
+    return 2 * n
+
+lemma def obvious(n: int):
+    ensures double(n) == n + n
+
+def ghosts(n: int, mut xs: list[int]) -> int:
+    requires old(n) == n                    #! only makes sense in `ensures`
+    requires flow(True) == 1                #! can only call `spec`
+    ensures result == double(n)
+    ensures xs == old(xs)
+    ghost before = len(xs)
+    obvious(n)
+    assert before == len(old(xs))
+    k = before                              #! only exists in proofs
+    m = double(n)                           #! only exists in proofs
+    if n > 2:
+        requires n > 3                      #! top of a function
+    while n > 2:
+        invariant n > 2
+        ensures n > 3                       #! top of a function
+        break
+        invariant n > 1                     #! top of a loop
+    result = 5
+    return result
+
+def names(p: Point) -> int:
+    a = p.z                                 #! has no field `z`
+    b = nothing                             #! no variable `nothing`
+    c = nowhere(1)                          #! no function `nowhere`
+    d: Missing = 1                          #! no type `Missing`
+    p.jump()                                #! no method `jump`
+    e = bump(1, 2)                          #! too many arguments
+    f = Point(1)                            #! is missing arguments
+    g = []                                  #! needs a type
+    LIMIT = 3                               #! is a constant
+    1 + 1                                   #! never used
+    print(p)                                #! can't show
+    h = bump                                #! no variable `bump`
+    return 0

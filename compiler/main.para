@@ -1,0 +1,91 @@
+# The command line: `paradise check FILE...`
+
+class Source:
+    text: list[u8]       # every file, one after another
+    names: list[list[u8]]
+    starts: list[int]
+
+def load(paths: list[list[u8]], mut src: Source) -> bool:
+    for p in paths:
+        data: list[u8] = []
+        if not read_file(p, data):
+            print("paradise: can't read ", end="")
+            write(p)
+            print()
+            return False
+        src.names.append(p.copy())
+        src.starts.append(len(src.text))
+        say(src.text, data)
+        if len(data) > 0 and data[-1] != "\n":
+            src.text.append("\n")
+    return True
+
+def show_error(src: Source, pos: int, end: int, msg: list[u8]):
+    at = max(0, min(pos, len(src.text)))
+    file = 0
+    for i, s in enumerate(src.starts):
+        if s <= at:
+            file = i
+    line_start = 0
+    number = 1
+    if file < len(src.starts):
+        line_start = src.starts[file]
+    for i in range(line_start, at):
+        if src.text[i] == "\n":
+            number += 1
+            line_start = i + 1
+    stop = line_end(src.text, line_start)
+    print("error: ", end="")
+    write(msg)
+    print("\n  --> ", end="")
+    if file < len(src.names):
+        write(src.names[file])
+    print(":", end="")
+    print(number, end=":")
+    print(at - line_start + 1)
+    print("   |  ", end="")
+    write(src.text[line_start:stop])
+    print("\n   |  ", end="")
+    for i in range(line_start, at):
+        print(" ", end="")
+    for i in range(at, max(at + 1, min(end, stop))):
+        print("^", end="")
+    print("\n")
+
+def check_command(src: Source) -> int:
+    diverges
+    parsed = parse(src.text)
+    if parsed.err >= 0:
+        show_error(src, parsed.err, parsed.err + 1, parsed.msg)
+        return 1
+    ck = check_program(parsed.ast, parsed.root)
+    # In source order: repeatedly show the first error that hasn't been shown.
+    last = -1
+    for round in range(len(ck.errors)):
+        best = -1
+        for i, e in enumerate(ck.errors):
+            if e.pos * 4096 + min(e.end - e.pos, 4095) > last:
+                if best < 0 or e.pos * 4096 + min(e.end - e.pos, 4095) < best:
+                    best = e.pos * 4096 + min(e.end - e.pos, 4095)
+        for e in ck.errors:
+            if e.pos * 4096 + min(e.end - e.pos, 4095) == best:
+                show_error(src, e.pos, e.end, e.msg)
+        last = max(last, best)
+        if best < 0:
+            break
+    if len(ck.errors) > 0:
+        print(len(ck.errors), "errors")
+        return 1
+    print("types ok:", len(ck.funcs), "functions,", len(ck.classes), "classes")
+    return 0
+
+def main() -> int:
+    diverges
+    argv = args()
+    if len(argv) < 2 or argv[0] != "check":
+        print("usage: paradise check FILE.para...")
+        return 2
+    src = Source([], [], [])
+    if not load(argv[1:], src):
+        return 2
+    return check_command(src)
