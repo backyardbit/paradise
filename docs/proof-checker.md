@@ -148,4 +148,5 @@ The checker recurses as deep as the proof it is given, so compiled programs run 
 - Inductive types that are defined together, or that are used inside another type in their own declaration, such as a tree whose node holds a `List` of trees.
 - Universe polymorphism and cumulativity. A definition or an inductive type that should work in several universes has to be repeated.
 - Axioms. Every theorem is proved from nothing.
+- Laziness. The checker computes both sides of a comparison in full before it looks at them, and `stage0` never frees memory. A proof that mentions a very large computation, such as a million-step one on numbers written as functions, can run the checker out of time or memory even when it is plainly wrong. It then stops without an answer, which `tests/fuzz.py` reports as giving up.
 - Error messages show types with every definition unfolded, and give the declaration but not the place inside it.

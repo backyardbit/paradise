@@ -350,6 +350,8 @@ def main():
             tally[want] += 1
             if got is None:
                 gave_up += 1
+                if want is not None:
+                    print(f"note  the proof checker gave up on this, which the oracle {'accepts' if want else 'rejects'}:\n{text}\n")
             elif got is not True and got is not False:
                 failures += 1
                 print(f"FAIL  the proof checker broke ({got}) on:\n{text}\n")
