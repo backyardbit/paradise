@@ -9,6 +9,7 @@ R_CLASS = 4      # a constructor. ref: index in `classes`
 R_CAST = 5       # to the node's type
 R_BUILTIN = 6    # ref: a B_ constant
 R_FIELD = 7      # ref: index in the class's fields
+R_VARIANT = 8    # an enum constructor. ref: index in the enum's variants
 
 B_LEN = 1
 B_OLD = 2
@@ -37,6 +38,7 @@ L_PARAM = 1      # borrowed: read-only
 L_MUT = 2        # a `mut` parameter
 L_LOOP = 3       # a loop variable: read-only
 L_GHOST = 4
+L_MATCH = 6      # bound by `case`: read-only
 L_BOUND = 5      # bound by `all` or `any`, or `result`
 
 UNSET = 0
@@ -83,6 +85,16 @@ class ClassInfo:
     type: TypeId
     fields: list[Field]
 
+class Variant:
+    name: int
+    fields: list[Field]
+
+class EnumInfo:
+    name: int
+    node: int
+    type: TypeId
+    variants: list[Variant]
+
 class Const:
     name: int
     value: int
@@ -110,6 +122,7 @@ class Checker:
     types: list[TypeInfo]
     classes: list[ClassInfo]
     news: list[NewType]
+    enums: list[EnumInfo]
     funcs: list[FuncInfo]
     consts: list[Const]
     locals: list[Local]
@@ -202,6 +215,8 @@ def type_name(ck: Checker, t: TypeId) -> list[u8]:
         return ck.name(ck.classes[x.ref].name)
     if x.kind == K_NEW and 0 <= x.ref < len(ck.news):
         return ck.name(ck.news[x.ref].name)
+    if x.kind == K_ENUM and 0 <= x.ref < len(ck.enums):
+        return ck.name(ck.enums[x.ref].name)
     names = ["i8", "i16", "i32", "int", "u8", "u16", "u32", "u64"]
     i = int(t) - int(TY_I8)
     if 0 <= i < len(names):
@@ -251,6 +266,12 @@ def find_new(ck: Checker, name: int) -> int:
             return i
     return -1
 
+def find_enum(ck: Checker, name: int) -> int:
+    for i, e in enumerate(ck.enums):
+        if e.name == name:
+            return i
+    return -1
+
 def find_func(ck: Checker, name: int, owner: int) -> int:
     for i, f in enumerate(ck.funcs):
         if f.name == name and f.owner == owner:
@@ -285,13 +306,17 @@ def resolve_type(mut ck: Checker, n: int) -> TypeId:
     d = find_new(ck, x.a)
     if 0 <= d < len(ck.news):
         return ck.news[d].type
+    e = find_enum(ck, x.a)
+    if 0 <= e < len(ck.enums):
+        return ck.enums[e].type
     if ck.ast.name_is(x.a, "float"):
         ck.fail(n, "`float` isn't supported yet")
     else:
         ck.fail1(n, "there is no type `", ck.name(x.a), "`")
     return TY_BAD
 
-# Whether values are duplicated by plain assignment instead of moving.
+# Whether values are duplicated by plain assignment instead of moving. Enums are, because they
+# can never change, so every copy can share one value.
 def is_copy(ck: Checker, t: TypeId) -> bool:
     diverges
     x = ck.type(t)
@@ -424,6 +449,8 @@ def mutable_place(mut ck: Checker, n: int) -> TypeId:
     v = ck.locals[r]
     if v.kind == L_PARAM:
         ck.fail2(n, "`", ck.name(v.name), "` is read-only; declare the parameter as `mut ", ck.name(v.name), "` to change it")
+    elif v.kind == L_MATCH:
+        ck.fail1(n, "`", ck.name(v.name), "` is part of an enum value, so it can't be changed")
     elif v.kind == L_LOOP or v.kind == L_BOUND:
         ck.fail1(n, "the loop variable `", ck.name(v.name), "` can't be changed")
     elif v.kind == L_GHOST and not ck.proving:
@@ -557,6 +584,10 @@ def expr_kind(mut ck: Checker, n: int, x: Node, want: TypeId, effects: bool) -> 
         return t
     if k == N_CALL:
         return call(ck, n, x, want, effects)
+    if k == N_METHOD or k == N_FIELD:
+        e = named_enum(ck, x.a)
+        if e >= 0:
+            return variant_call(ck, n, x, e)
     if k == N_METHOD:
         return method(ck, n, x, effects)
     if k == N_FIELD:
@@ -571,8 +602,8 @@ def expr_kind(mut ck: Checker, n: int, x: Node, want: TypeId, effects: bool) -> 
             check(ck, x.b, TY_INT, False)
         if x.c != 0:
             check(ck, x.c, TY_INT, False)
-        e = element(ck, n, t, "can't be sliced")
-        if e == TY_BAD:
+        elem = element(ck, n, t, "can't be sliced")
+        if elem == TY_BAD:
             return TY_BAD
         return t
     if k == N_LIST:
@@ -682,6 +713,37 @@ def compare(mut ck: Checker, n: int, x: Node) -> TypeId:
             ck.fail1(n, "a `", type_name(ck, t), "` has no order")
     return TY_BOOL
 
+# The enum that `n` names, as in `Shape.Circle`, or -1.
+def named_enum(ck: Checker, n: int) -> int:
+    x = ck.ast.get(n)
+    if x.kind != N_VAR or find_local(ck, x.a) >= 0:
+        return -1
+    return find_enum(ck, x.a)
+
+def find_variant(e: EnumInfo, name: int) -> int:
+    for i, v in enumerate(e.variants):
+        if v.name == name:
+            return i
+    return -1
+
+def variant_call(mut ck: Checker, n: int, x: Node, e: int) -> TypeId:
+    diverges
+    if not 0 <= e < len(ck.enums):
+        return TY_BAD
+    args: list[int] = []
+    if x.kind == N_METHOD:
+        args = chain(ck, x.b)
+    i = find_variant(ck.enums[e], x.c)
+    if not 0 <= i < len(ck.enums[e].variants):
+        ck.fail2(n, "`", ck.name(ck.enums[e].name), "` has no variant `", ck.name(x.c), "`")
+        return TY_BAD
+    ck.refer(n, R_VARIANT, i)
+    fields = ck.enums[e].variants[i].fields.copy()
+    if count_args(ck, n, ck.name(x.c), len(args), len(fields)):
+        for j, a in enumerate(args):
+            check(ck, a, fields[j].type, True)
+    return ck.enums[e].type
+
 def field(mut ck: Checker, n: int, x: Node) -> TypeId:
     diverges
     t = type_of(ck, x.a, TY_BAD)
@@ -694,6 +756,9 @@ def field(mut ck: Checker, n: int, x: Node) -> TypeId:
             if f.name == x.c:
                 ck.refer(n, R_FIELD, j)
                 return seen_as(ck, f.type)
+    if i.kind == K_ENUM:
+        ck.fail1(n, "use `match` to look inside a `", type_name(ck, t), "`")
+        return TY_BAD
     ck.fail2(n, "`", type_name(ck, t), "` has no field `", ck.name(x.c), "`")
     return TY_BAD
 
@@ -1066,8 +1131,8 @@ def stmt_check(mut ck: Checker, n: int, x: Node):
     diverges
     k = x.kind
     if 0 <= ck.fn < len(ck.funcs):
-        if ck.funcs[ck.fn].kind == N_SPEC and k != N_ASSIGN and k != N_IF and k != N_RETURN and k != N_PASS:
-            ck.fail(n, "a `spec` function can only use `if`, `return` and simple variables")
+        if ck.funcs[ck.fn].kind == N_SPEC and k != N_ASSIGN and k != N_IF and k != N_MATCH and k != N_RETURN and k != N_PASS:
+            ck.fail(n, "a `spec` function can only use `if`, `match`, `return` and simple variables")
             return
     if k == N_ASSIGN:
         assign(ck, x)
@@ -1093,6 +1158,8 @@ def stmt_check(mut ck: Checker, n: int, x: Node):
         ck.flow = start
         check_block(ck, x.c, C_PLAIN)
         ck.flow = merge(then, ck.flow)
+    elif k == N_MATCH:
+        match_check(ck, n, x)
     elif k == N_WHILE:
         ck.entries.append(ck.flow.copy())
         ck.effects = True
@@ -1121,6 +1188,66 @@ def stmt_check(mut ck: Checker, n: int, x: Node):
         ck.olds = before
     elif k == N_EXPR:
         expression_statement(ck, x)
+
+def match_check(mut ck: Checker, n: int, x: Node):
+    diverges
+    ck.effects = True
+    t = type_of(ck, x.a, TY_BAD)
+    info = ck.type(t)
+    if info.kind != K_ENUM or not 0 <= info.ref < len(ck.enums):
+        if t != TY_BAD:
+            ck.fail1(x.a, "`match` needs an enum, but this is `", type_name(ck, t), "`")
+        # Without the enum, the cases can't be checked, so what follows can't be either.
+        ck.flow.live = True
+        return
+    e = ck.enums[info.ref].copy()
+    seen: list[int] = []
+    rest = False
+    start = ck.flow.copy()
+    out = Flow([], False)
+    for c in chain(ck, x.b):
+        y = ck.ast.get(c)
+        ck.flow = start.copy()
+        first = len(ck.locals)
+        i = -1
+        if rest:
+            ck.fail(c, "this case can never match")
+        if y.a < 0:
+            rest = True
+        else:
+            i = find_variant(e, y.a)
+            if i < 0:
+                ck.fail2(c, "`", ck.name(e.name), "` has no variant `", ck.name(y.a), "`")
+            elif i in seen:
+                ck.fail1(c, "`", ck.name(y.a), "` is already handled above")
+        if 0 <= i < len(e.variants):
+            seen.append(i)
+            ck.refer(c, R_VARIANT, i)
+            bind_fields(ck, c, y, e.variants[i].fields)
+        check_block(ck, y.c, C_PLAIN)
+        # Pattern variables end with their case.
+        for j in range(first, len(ck.locals)):
+            if ck.locals[j].kind == L_MATCH:
+                ck.locals[j].visible = False
+        out = merge(out, ck.flow)
+    for k, v in enumerate(e.variants):
+        if not rest and not k in seen:
+            ck.fail1(n, "this `match` doesn't handle `", ck.name(v.name), "`")
+            out = merge(out, start)
+    ck.flow = out
+
+def bind_fields(mut ck: Checker, c: int, y: Node, fields: list[Field]):
+    diverges
+    binds = chain(ck, y.b)
+    if not count_args(ck, c, ck.name(y.a), len(binds), len(fields)):
+        return
+    for j, b in enumerate(binds):
+        id = ck.ast.get(b).a
+        if id >= 0:
+            if find_local(ck, id) >= 0:
+                ck.fail1(b, "there is already a variable `", ck.name(id), "` here; use another name")
+            local = declare(ck, id, seen_as(ck, fields[j].type), L_MATCH)
+            ck.refer(b, R_LOCAL, local)
 
 def expression_statement(mut ck: Checker, x: Node):
     diverges
@@ -1168,6 +1295,8 @@ def set_variable(mut ck: Checker, target: int, t: TypeId, kind: int):
             ck.fail1(target, "`", ck.name(x.a), "` can't be both a ghost and an ordinary variable")
         elif v.kind == L_PARAM:
             ck.fail1(target, "the parameter `", ck.name(x.a), "` is read-only; use a new variable")
+        elif v.kind == L_MATCH:
+            ck.fail1(target, "`", ck.name(x.a), "` is part of an enum value, so it can't be changed")
         elif v.kind == L_LOOP and ck.status(i) == UNSET:
             ck.fail1(target, "`", ck.name(x.a), "` was already a loop variable in this function; use another name")
         elif v.kind == L_LOOP or v.kind == L_BOUND:
@@ -1316,7 +1445,7 @@ def for_check(mut ck: Checker, n: int, x: Node):
 def taken(mut ck: Checker, n: int, name: int):
     if builtin(ck, name) != 0 or scalar_type(ck, name) != TY_BAD or ck.ast.name_is(name, "list"):
         ck.fail1(n, "`", ck.name(name), "` is built in, so it can't be redefined")
-    elif find_class(ck, name) >= 0 or find_new(ck, name) >= 0 or find_func(ck, name, -1) >= 0 or find_const(ck, name) >= 0:
+    elif find_class(ck, name) >= 0 or find_new(ck, name) >= 0 or find_enum(ck, name) >= 0 or find_func(ck, name, -1) >= 0 or find_const(ck, name) >= 0:
         ck.fail1(n, "`", ck.name(name), "` is already defined")
 
 def add_function(mut ck: Checker, n: int, x: Node, owner: int):
@@ -1376,6 +1505,10 @@ def declare_types(mut ck: Checker, items: list[int]):
             taken(ck, n, x.a)
             ck.types.append(TypeInfo(K_CLASS, TY_BAD, len(ck.classes), 0, False))
             ck.classes.append(ClassInfo(x.a, n, TypeId(len(ck.types) - 1), []))
+        elif x.kind == N_ENUMDEF:
+            taken(ck, n, x.a)
+            ck.types.append(TypeInfo(K_ENUM, TY_BAD, len(ck.enums), 0, False))
+            ck.enums.append(EnumInfo(x.a, n, TypeId(len(ck.types) - 1), []))
         elif x.kind == N_NEWTYPE:
             taken(ck, n, x.a)
             base = scalar_type(ck, ck.ast.get(x.b).a)
@@ -1385,7 +1518,8 @@ def declare_types(mut ck: Checker, items: list[int]):
             ck.types.append(TypeInfo(K_NEW, base, len(ck.news), 0, False))
             ck.news.append(NewType(x.a, TypeId(len(ck.types) - 1)))
 
-def declare_fields(mut ck: Checker, c: int, n: int):
+# The fields of the class or variant at `n`.
+def read_fields(mut ck: Checker, n: int) -> list[Field]:
     diverges
     fields: list[Field] = []
     for m in chain(ck, ck.ast.get(n).b):
@@ -1398,6 +1532,48 @@ def declare_fields(mut ck: Checker, c: int, n: int):
                 ck.fail(m, "a field can't be `None`")
             t = resolve_type(ck, x.b)
             fields.append(Field(x.a, t))
+    return fields
+
+def declare_variants(mut ck: Checker, e: int, n: int):
+    diverges
+    variants: list[Variant] = []
+    for m in chain(ck, ck.ast.get(n).b):
+        name = ck.ast.get(m).a
+        fields = read_fields(ck, m)
+        repeated = False
+        for v in variants:
+            repeated = repeated or v.name == name
+        if repeated:
+            ck.fail1(m, "there are two variants called `", ck.name(name), "`")
+        else:
+            variants.append(Variant(name, fields))
+    if 0 <= e < len(ck.enums):
+        ck.enums[e].variants = variants
+
+# Whether some value of type `t` can be built in at most `depth` nested steps.
+def buildable(ck: Checker, t: TypeId, depth: int) -> bool:
+    decreases depth
+    if depth <= 0:
+        return False
+    x = ck.type(t)
+    if x.kind == K_CLASS and 0 <= x.ref < len(ck.classes):
+        for f in ck.classes[x.ref].fields:
+            if not buildable(ck, f.type, depth - 1):
+                return False
+        return True
+    if x.kind == K_ENUM and 0 <= x.ref < len(ck.enums):
+        for v in ck.enums[x.ref].variants:
+            ok = True
+            for f in v.fields:
+                ok = ok and buildable(ck, f.type, depth - 1)
+            if ok:
+                return True
+        return False
+    return True
+
+def declare_fields(mut ck: Checker, c: int, n: int):
+    diverges
+    fields = read_fields(ck, n)
     if len(fields) == 0:
         ck.fail(n, "a class needs at least one field")
     if 0 <= c < len(ck.classes):
@@ -1406,11 +1582,18 @@ def declare_fields(mut ck: Checker, c: int, n: int):
 def declare_items(mut ck: Checker, items: list[int]):
     diverges
     c = 0
+    e = 0
     for n in items:
         x = ck.ast.get(n)
         if x.kind == N_CLASS:
             declare_fields(ck, c, n)
             c += 1
+        elif x.kind == N_ENUMDEF:
+            declare_variants(ck, e, n)
+            e += 1
+    for i in range(len(ck.enums)):
+        if not buildable(ck, ck.enums[i].type, len(ck.enums) + len(ck.classes) + 1):
+            ck.fail(ck.enums[i].node, "no value of this type can ever be built, because every variant needs another one first")
     for i in range(len(ck.classes)):
         for f in ck.classes[i].fields.copy():
             if holds(ck, f.type, i, len(ck.types) + 1):
@@ -1479,7 +1662,7 @@ def check_program(ast: Ast, first: int) -> Checker:
     info: list[Info] = []
     for i in range(len(ast.nodes)):
         info.append(Info(TY_BAD, R_NONE, 0))
-    ck = Checker(ast.copy(), info, first_types(), [], [], [], [], [], [], Flow([], True), [], [], -1, 0, False, False, False)
+    ck = Checker(ast.copy(), info, first_types(), [], [], [], [], [], [], [], Flow([], True), [], [], -1, 0, False, False, False)
     items = chain(ck, first)
     declare_types(ck, items)
     declare_items(ck, items)

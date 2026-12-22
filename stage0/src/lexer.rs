@@ -21,6 +21,7 @@ const KEYWORDS: &[&str] = &[
     "with", "yield", "global", "del", "async", "await", "nonlocal", "finally", "as",
     // Paradise's own
     "requires", "ensures", "invariant", "decreases", "diverges", "assume", "implies", "ghost", "spec", "lemma", "mut",
+    "enum", "match", "case",
 ];
 
 const OPS: &[&str] = &[

@@ -46,10 +46,13 @@ N_ENSURES = 45   # a
 N_INVARIANT = 46 # a
 N_DECREASES = 47 # a: values
 N_DIVERGES = 48
+N_MATCH = 49     # a: subject, b: cases
 
 # Types and top-level items
 N_TNAME = 50     # a: name
 N_TLIST = 51     # a: element type
+N_CASE = 52      # a: variant name or -1 for `_`, b: bindings, c: body
+N_BIND = 53      # a: name or -1 for `_`
 N_DEF = 60       # a: name, b: parameters, c: body, d: return type or 0
 N_SPEC = 61      # the same
 N_LEMMA = 62     # the same
@@ -58,6 +61,8 @@ N_CLASS = 64     # a: name, b: members
 N_FIELDDEF = 65  # a: name, b: type
 N_CONST = 66     # a: name, b: value
 N_NEWTYPE = 67   # a: name, b: type
+N_ENUMDEF = 68   # a: name, b: variants
+N_VARIANT = 69   # a: name, b: fields
 
 # Operators
 O_ADD = 1

@@ -88,6 +88,33 @@ impl Parser {
                 Ok(())
             }
             Tok::Kw("class") => self.class(prog),
+            Tok::Kw("enum") => {
+                self.next();
+                let (name, _) = self.name()?;
+                self.expect_op(":")?;
+                self.newline()?;
+                if !self.at(&Tok::Indent) { return err(self.span(), "expected an indented block") }
+                self.next();
+                let mut variants = vec![];
+                while !self.at(&Tok::Dedent) {
+                    let (v, _) = self.name()?;
+                    let mut fields = vec![];
+                    if self.op("(") {
+                        while !self.at_op(")") {
+                            let (f, _) = self.name()?;
+                            self.expect_op(":")?;
+                            fields.push((f, self.ty()?));
+                            if !self.op(",") { break }
+                        }
+                        self.expect_op(")")?;
+                    }
+                    self.newline()?;
+                    variants.push((v, fields));
+                }
+                self.next();
+                prog.enums.push(Enum { name, variants });
+                Ok(())
+            }
             Tok::Name(n) if n == "type" && matches!(self.peek2(), Tok::Name(_)) => {
                 self.next();
                 let (a, _) = self.name()?;
@@ -285,6 +312,32 @@ impl Parser {
                 StmtKind::While { cond, spec, body }
             }
             Tok::Kw("for") => self.for_stmt()?,
+            Tok::Kw("match") => {
+                self.next();
+                let e = self.expr()?;
+                self.expect_op(":")?;
+                self.newline()?;
+                if !self.at(&Tok::Indent) { return err(self.span(), "expected an indented block") }
+                self.next();
+                let mut cases = vec![];
+                while !self.at(&Tok::Dedent) {
+                    self.expect_kw("case")?;
+                    let (v, _) = self.name()?;
+                    let mut names = vec![];
+                    if self.op("(") {
+                        while !self.at_op(")") {
+                            names.push(self.name()?.0);
+                            if !self.op(",") { break }
+                        }
+                        self.expect_op(")")?;
+                    }
+                    self.expect_op(":")?;
+                    let b = self.block(None)?;
+                    cases.push((if v == "_" { None } else { Some((v, names)) }, b));
+                }
+                self.next();
+                StmtKind::Match(e, cases)
+            }
             _ => { out.extend(self.simple_line()?); return Ok(()) }
         };
         out.push(Stmt { kind, span: s });

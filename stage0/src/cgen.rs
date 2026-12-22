@@ -19,6 +19,7 @@ pub struct Gen<'a> {
 pub fn generate(p: &Program, runtime: &str) -> Res<String> {
     let mut g = Gen { p, vars: HashMap::new(), ret: Type::None, out: String::new(), tmp: 0, lists: vec![], decls: vec![] };
     for s in &p.structs { for (_, t) in &s.fields { g.ctype(t); } }
+    for e in &p.enums { for (_, t) in e.variants.iter().flat_map(|v| &v.1) { g.ctype(t); } }
     let mut protos = String::new();
     let mut bodies = String::new();
     for f in p.funcs.iter().filter(|f| f.kind == FuncKind::Exec) {
@@ -29,6 +30,7 @@ pub fn generate(p: &Program, runtime: &str) -> Res<String> {
     let main = match p.funcs.iter().find(|f| f.name == "main") { Some(f) => f, None => return err(Span { line: 1, col: 1, end: 2 }, "there is no `main`") };
     let mut o = format!("{}\n", runtime);
     for s in &p.structs { o += &format!("typedef struct S_{0} S_{0};\n", s.name) }
+    for e in &p.enums { o += &format!("typedef struct E_{0} *S_{0};\n", e.name) }
     let lists = g.lists.clone();
     let user: Vec<&Type> = lists.iter().filter(|t| !["L_u8", "L_L_u8"].contains(&mangle(t).as_str())).collect();
     let mut user: Vec<&Type> = user;
@@ -38,6 +40,10 @@ pub fn generate(p: &Program, runtime: &str) -> Res<String> {
     for t in &user { o += &format!("PD_LIST({}, {})\n", mangle(&t.elem().unwrap()), mangle(t)) }
     let mut done = vec![];
     for s in &p.structs { struct_def(p, s, &mut done, &mut o) }
+    for e in &p.enums {
+        let fields: String = e.variants.iter().enumerate().flat_map(|(k, v)| v.1.iter().map(move |(f, t)| format!(" {} f{}_{};", mangle(t), k, f))).collect();
+        o += &format!("struct E_{} {{ int tag;{} }};\n", e.name, fields);
+    }
     // Deep copies, so that nested lists keep value semantics.
     // `str` and `list[u8]` share a C type, so keep one helper per C name, preferring the deep copy.
     let mut all: Vec<Type> = lists.iter().cloned().chain(p.structs.iter().map(|s| Type::Struct(s.name.clone()))).collect();
@@ -56,6 +62,27 @@ pub fn generate(p: &Program, runtime: &str) -> Res<String> {
             }
         };
     }
+    // Structural equality.
+    let eq: Vec<Type> = all.iter().cloned().chain(p.enums.iter().map(|e| Type::Struct(e.name.clone()))).collect();
+    for t in &eq { o += &format!("static bool eq_{0}({0} a, {0} b);\n", mangle(t)) }
+    let same = |t: &Type, a: String, b: String| match t {
+        Type::List(_) | Type::Struct(_) | Type::Str => format!("eq_{}({}, {})", mangle(t), a, b),
+        _ => format!("{} == {}", a, b),
+    };
+    for t in &eq {
+        let body = match t {
+            Type::Struct(n) => match p.enumeration(n) {
+                Some(e) => {
+                    let cases: String = e.variants.iter().enumerate().map(|(k, v)| format!("case {}: return true{}; ", k,
+                        v.1.iter().map(|(f, t)| format!(" && {}", same(t, format!("a->f{}_{}", k, f), format!("b->f{}_{}", k, f)))).collect::<String>())).collect();
+                    format!("if (a == b) return true; if (a->tag != b->tag) return false; switch (a->tag) {{ {}}} return true;", cases)
+                }
+                None => format!("return true{};", p.strukt(n).fields.iter().map(|(f, t)| format!(" && {}", same(t, format!("a.f_{}", f), format!("b.f_{}", f)))).collect::<String>()),
+            },
+            _ => format!("if (a.n != b.n) return false; for (int64_t i = 0; i < a.n; i++) if (!({})) return false; return true;", same(&t.elem().unwrap(), "a.d[i]".into(), "b.d[i]".into())),
+        };
+        o += &format!("static bool eq_{0}({0} a, {0} b) {{ {1} }}\n", mangle(t), body);
+    }
     o += &protos;
     o += &bodies;
     let call = if main.ret == Type::None { "f_main(); pd_flush(); return 0;" } else { "int r = (int)f_main(); pd_flush(); return r;" };
@@ -66,7 +93,7 @@ pub fn generate(p: &Program, runtime: &str) -> Res<String> {
 fn struct_def(p: &Program, s: &Struct, done: &mut Vec<String>, o: &mut String) {
     if done.contains(&s.name) { return }
     done.push(s.name.clone());
-    for (_, t) in &s.fields { if let Type::Struct(n) = t { struct_def(p, p.strukt(n), done, o) } }
+    for (_, t) in &s.fields { if let Type::Struct(n) = t { if p.enumeration(n).is_none() { struct_def(p, p.strukt(n), done, o) } } }
     let fields: String = s.fields.iter().map(|(n, t)| format!("{} f_{}; ", mangle(t), n)).collect();
     *o += &format!("struct S_{} {{ {}}};\n", s.name, fields);
 }
@@ -219,6 +246,35 @@ impl<'a> Gen<'a> {
                 self.block(body)?;
                 self.out += "} }\n";
             }
+            StmtKind::Match(e, cases) => {
+                let (c, t) = self.expr(e, None)?;
+                let Some(en) = (if let Type::Struct(n) = &t { self.p.enumeration(n) } else { None }) else { return err(e.span, format!("can't match on a `{}`", t)) };
+                let v = self.fresh();
+                self.out += &format!("{{ {} {} = {};\n", mangle(&t), v, c);
+                for (i, (pat, body)) in cases.iter().enumerate() {
+                    if i > 0 { self.out += "else " }
+                    let saved = self.vars.clone();
+                    match pat {
+                        None => self.out += "{\n",
+                        Some((name, binds)) => {
+                            let Some(k) = en.variants.iter().position(|x| x.0 == *name) else { return err(s.span, format!("`{}` has no variant `{}`", en.name, name)) };
+                            if en.variants[k].1.len() != binds.len() { return err(s.span, format!("`{}` has {} fields", name, en.variants[k].1.len())) }
+                            self.out += &format!("if ({}->tag == {}) {{\n", v, k);
+                            for (b, (f, ft)) in binds.iter().zip(&en.variants[k].1) {
+                                if b == "_" { continue }
+                                self.vars.insert(b.clone(), (ft.clone(), false));
+                                self.out += &format!("{} v_{} = {}->f{}_{};\n", mangle(ft), b, v, k, f);
+                            }
+                        }
+                    }
+                    self.block(body)?;
+                    self.out += "}\n";
+                    // Pattern variables end with their case, but other new variables belong to the function.
+                    let bound: Vec<&String> = pat.iter().flat_map(|p| &p.1).collect();
+                    for b in bound { match saved.get(b) { Some(x) => { self.vars.insert(b.clone(), x.clone()); } None => { self.vars.remove(b); } } }
+                }
+                self.out += "}\n";
+            }
             StmtKind::Break => self.out += "break;\n",
             StmtKind::Continue => self.out += "continue;\n",
             StmtKind::Return(None) => self.out += "return;\n",
@@ -329,11 +385,8 @@ impl<'a> Gen<'a> {
                         let (x, y, t) = self.pair(left, r, None)?;
                         let op = match o { CmpOp::Lt => "<", CmpOp::Le => "<=", CmpOp::Gt => ">", CmpOp::Ge => ">=", CmpOp::Eq => "==", _ => "!=" };
                         parts.push(match t.elem() {
-                            Some(et) if self.p.is_copy(&et) && !matches!(et, Type::Struct(_) | Type::Str) && matches!(o, CmpOp::Eq | CmpOp::Ne) => {
-                                let (p, q) = (self.fresh(), self.fresh());
-                                let m = mangle(&t);
-                                format!("{}({{ {m} {p} = {x}, {q} = {y}; {p}.n == {q}.n && ({p}.n == 0 || !memcmp({p}.d, {q}.d, (size_t){p}.n * sizeof *{p}.d)); }})", if *o == CmpOp::Ne { "!" } else { "" })
-                            }
+                            _ if matches!(t, Type::Struct(_) | Type::List(_) | Type::Str) && matches!(o, CmpOp::Eq | CmpOp::Ne) =>
+                                format!("{}eq_{}({}, {})", if *o == CmpOp::Ne { "!" } else { "" }, mangle(&t), x, y),
                             None if !matches!(t, Type::Struct(_)) => format!("{} {} {}", x, op, y),
                             _ => return err(e.span, format!("stage 0 can't compare `{}`", t)),
                         });
@@ -354,12 +407,15 @@ impl<'a> Gen<'a> {
             }
             ExprKind::Call(n, args) => return self.named(n, args, e.span, want),
             ExprKind::New(..) => unreachable!("the parser doesn't make these"),
+            ExprKind::Method(r, n, args) if self.enum_named(r).is_some() => return self.variant(r, n, args, e.span),
+            ExprKind::Field(r, n) if self.enum_named(r).is_some() => return self.variant(r, n, &[], e.span),
             ExprKind::Method(r, n, args) => {
                 let (c, t) = self.expr(r, None)?;
                 match (&t, n.as_str(), args.as_slice()) {
                     (Type::List(et), "append", [x]) => { let x = self.expr(x, Some(et))?.0; (format!("PD_PUSH(&{}, {})", c, x), Type::None) }
                     (Type::List(et), "pop", []) => { let p = self.fresh(); (format!("({{ {} *{p} = &{}; {p}->d[--{p}->n]; }})", mangle(&t), c), (**et).clone()) }
                     (Type::Str, "copy", []) => (format!("copy_L_u8({})", c), bytes),
+                    (Type::Struct(s), "copy", []) if self.p.enumeration(s).is_some() => (c, t),
                     (Type::List(_) | Type::Struct(_), "copy", []) => (format!("copy_{}({})", mangle(&t), c), t),
                     (Type::Struct(s), ..) => {
                         let mut all = vec![(**r).clone()];
@@ -372,6 +428,7 @@ impl<'a> Gen<'a> {
             ExprKind::Field(a, n) => {
                 let (c, t) = self.expr(a, None)?;
                 let Type::Struct(s) = &t else { return err(e.span, format!("a `{}` has no fields", t)) };
+                if self.p.enumeration(s).is_some() { return err(e.span, "use `match` to look inside an enum") }
                 match self.p.strukt(s).fields.iter().find(|f| f.0 == *n) {
                     Some((_, ft)) => (format!("{}.f_{}", c, n), ft.clone()),
                     None => return err(e.span, format!("`{}` has no field `{}`", s, n)),
@@ -447,6 +504,20 @@ impl<'a> Gen<'a> {
                 (format!("({{ {init} bool {r} = {start}; for (; {stop}{r} && {i} < {bound}; {i}++) {{ {} v_{var} = {val}; {r} = {c}; }} {r}; }})", mangle(&vt)), Type::Bool)
             }
         })
+    }
+
+    fn enum_named(&self, e: &Expr) -> Option<&'a Enum> {
+        match &e.kind { ExprKind::Var(n) if !self.vars.contains_key(n) => self.p.enumeration(n), _ => None }
+    }
+
+    fn variant(&mut self, r: &Expr, n: &str, args: &[Expr], s: Span) -> Res<(String, Type)> {
+        let en = self.enum_named(r).unwrap();
+        let Some(k) = en.variants.iter().position(|v| v.0 == n) else { return err(s, format!("`{}` has no variant `{}`", en.name, n)) };
+        if en.variants[k].1.len() != args.len() { return err(s, format!("`{}` has {} fields, not {}", n, en.variants[k].1.len(), args.len())) }
+        let v = self.fresh();
+        let mut c = format!("({{ S_{} {v} = pd_alloc(1, sizeof *{v}); {v}->tag = {k}; ", en.name);
+        for ((f, t), a) in en.variants[k].1.iter().zip(args) { let a = self.expr(a, Some(t))?.0; c += &format!("{v}->f{k}_{f} = {a}; ") }
+        Ok((format!("{}{v}; }})", c), Type::Struct(en.name.clone())))
     }
 
     /// Calls by name: builtins, casts, constructors, then user functions.

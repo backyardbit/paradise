@@ -177,6 +177,8 @@ pub enum StmtKind {
     While { cond: Expr, spec: LoopSpec, body: Vec<Stmt> },
     For { var: String, lo: Expr, hi: Expr, step: i128, spec: LoopSpec, body: Vec<Stmt> },
     ForEach { index: Option<String>, var: String, iter: Expr, spec: LoopSpec, body: Vec<Stmt> },
+    /// Subject, then cases. A case is a variant with a name for each field, or `None` for `_`.
+    Match(Expr, Vec<(Option<(String, Vec<String>)>, Vec<Stmt>)>),
     Break,
     Continue,
     Return(Option<Expr>),
@@ -234,9 +236,17 @@ pub struct Struct {
     pub invariants: Vec<Expr>,
 }
 
+/// Each variant has a name and named fields. Values are immutable and boxed.
+#[derive(Clone, Debug)]
+pub struct Enum {
+    pub name: String,
+    pub variants: Vec<(String, Vec<(String, Type)>)>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Program {
     pub aliases: Vec<(String, Type)>,
+    pub enums: Vec<Enum>,
     pub consts: Vec<(String, Expr)>,
     pub structs: Vec<Struct>,
     pub funcs: Vec<Func>,
@@ -246,6 +256,9 @@ impl Program {
     pub fn strukt(&self, name: &str) -> &Struct {
         self.structs.iter().find(|s| s.name == name).expect("checked struct")
     }
+    pub fn enumeration(&self, name: &str) -> Option<&Enum> {
+        self.enums.iter().find(|e| e.name == name)
+    }
     pub fn func(&self, name: &str) -> &Func {
         self.funcs.iter().find(|f| f.name == name).expect("checked function")
     }
@@ -253,6 +266,7 @@ impl Program {
     pub fn is_copy(&self, t: &Type) -> bool {
         match t {
             Type::List(_) => false,
+            Type::Struct(n) if self.enumeration(n).is_some() => true,
             Type::Struct(n) => self.strukt(n).fields.iter().all(|(_, t)| self.is_copy(t)),
             _ => true,
         }
@@ -276,6 +290,7 @@ pub fn walk_stmts<'a>(body: &'a [Stmt], f: &mut dyn FnMut(&'a Expr)) {
             StmtKind::While { cond, spec: s, body } => { f(cond); spec(s, f); walk_stmts(body, f) }
             StmtKind::For { lo, hi, spec: s, body, .. } => { f(lo); f(hi); spec(s, f); walk_stmts(body, f) }
             StmtKind::ForEach { iter, spec: s, body, .. } => { f(iter); spec(s, f); walk_stmts(body, f) }
+            StmtKind::Match(e, cases) => { f(e); cases.iter().for_each(|(_, b)| walk_stmts(b, f)) }
             StmtKind::Return(Some(e)) | StmtKind::Assert(e) | StmtKind::Assume(e) | StmtKind::Expr(e) => f(e),
             StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue | StmtKind::Pass => {}
         }
@@ -297,6 +312,7 @@ pub fn assigned(p: &Program, body: &[Stmt], out: &mut Vec<String>) {
                 arms.iter().for_each(|(_, b)| assigned(p, b, out));
                 assigned(p, els, out)
             }
+            StmtKind::Match(_, cases) => cases.iter().for_each(|(_, b)| assigned(p, b, out)),
             StmtKind::While { body, .. } => assigned(p, body, out),
             StmtKind::For { var, body, .. } => { out.push(var.clone()); assigned(p, body, out) }
             StmtKind::ForEach { index, var, body, .. } => {

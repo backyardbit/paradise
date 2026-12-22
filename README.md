@@ -16,29 +16,35 @@ def binary_search(xs: list[int], target: int) -> int:
 
 ## Design
 
-- **Contracts:** `requires`, `ensures` and `invariant` will be proved by an SMT solver (Z3) at compile time, then erased. `+`, `//` and `xs[i]` will need proof that they can't overflow, divide by zero or go out of bounds, so the compiled code won't need to check.
-- **Strong static types:** there are no implicit conversions that could lose data, no truthiness and no null. `type UserId = int` makes a distinct type.
-- **Ownership:** lists have one owner, and only `mut` parameters can be changed. There are no lifetimes and no garbage collector.
-- **Self-hosted:** the compiler is written in Paradise. It will emit C, which clang turns into ARM64 or x86-64 code.
+- **Contracts:** `requires`, `ensures` and `invariant` are proved at compile time, then erased. `+`, `//` and `xs[i]` need proof that they can't overflow, divide by zero or go out of bounds, so the compiled code doesn't check.
+- **Its own proof checker:** a small dependent type theory, written in Paradise. No outside solver or proof assistant.
+- **Proved down to machine code:** the goal is a theorem that the emitted ARM64 code does only what the source allows.
+- **Self-hosted:** the compiler, prover and proof checker are all written in Paradise.
+- **Strong static types:** no implicit conversions that could lose data, no truthiness and no null. `type UserId = int` makes a distinct type.
+- **Ownership:** lists have one owner, and only `mut` parameters can be changed. Enum values never change, so they can be shared freely. There are no lifetimes and no garbage collector.
 
-Paradise borrows ideas from [Rattle](https://github.com/anthropics/rattle) and CMU's C0.
+[docs/design.md](docs/design.md) has the reasoning and the roadmap. Paradise borrows ideas from [Rattle](https://github.com/anthropics/rattle) and CMU's C0.
 
 ## Status
 
 | Part | State |
 |---|---|
 | Lexer, parser and type checker, in Paradise | Working |
-| Verifier | Not started |
-| C generator, in Paradise | Not started; `stage0` does this for now |
+| Proof checker, prover and verifier | Not started |
+| ARM64 backend | Not started; `stage0` emits C for now |
 
 `stage0` is a small bootstrap compiler in Rust. It ignores contracts and never frees memory, and it will be deleted once Paradise can compile itself.
 
 ## Building
 
-You need clang, Rust and Python 3. It has only been tried on macOS on Apple silicon.
+You need clang, Rust and Python 3.
 
 ```sh
 ./build.sh
 build/paradise check examples/binary_search.para
 python3 tests/run.py
 ```
+
+## License
+
+Apache 2.0 with the LLVM exception, so programs built with Paradise don't have to include the notice. See [LICENSE](LICENSE).

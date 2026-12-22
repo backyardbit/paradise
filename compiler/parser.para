@@ -94,7 +94,8 @@ def is_keyword(text: list[u8], t: Token) -> bool:
     words = ["def", "class", "return", "if", "elif", "else", "while", "for", "in", "not", "and", "or", "True",
         "False", "None", "break", "continue", "pass", "assert", "is", "lambda", "import", "from", "try", "except",
         "raise", "with", "yield", "global", "del", "async", "await", "nonlocal", "finally", "as", "requires",
-        "ensures", "invariant", "decreases", "diverges", "assume", "implies", "ghost", "spec", "lemma", "mut"]
+        "ensures", "invariant", "decreases", "diverges", "assume", "implies", "ghost", "spec", "lemma", "mut",
+        "enum", "match", "case"]
     for w in words:
         if len(w) == t.end - t.pos and starts(text, t.pos, w):
             return True
@@ -669,8 +670,85 @@ def stmt(mut p: Parser, mut c: Chain):
     elif p.eat("for"):
         n = for_rest(p, pos)
         c.add(p.ast, n)
+    elif p.eat("match"):
+        n = match_rest(p, pos)
+        c.add(p.ast, n)
     else:
         simple_line(p, c)
+
+# Steps into the indented block after a colon.
+def open_block(mut p: Parser):
+    p.expect(":", "expected `:`")
+    p.newline()
+    if p.kind() != T_INDENT:
+        p.fail(p.pos(), "expected an indented block")
+    p.next()
+
+# A name, or -1 for `_`.
+def pattern_name(mut p: Parser) -> int:
+    if p.eat("_"):
+        return -1
+    return p.name()
+
+def match_rest(mut p: Parser, pos: int) -> int:
+    diverges
+    subject = expr(p)
+    open_block(p)
+    c = Chain(0, 0)
+    while p.kind() != T_DEDENT and p.err < 0:
+        diverges
+        here = p.pos()
+        p.expect("case", "expected `case`")
+        variant = pattern_name(p)
+        binds = Chain(0, 0)
+        if variant >= 0 and p.is_at("("):
+            p.next()
+            while not p.is_at(")") and p.err < 0:
+                diverges
+                at = p.pos()
+                id = pattern_name(p)
+                b = p.node(N_BIND, id, 0, 0, at)
+                binds.add(p.ast, b)
+                if not p.eat(","):
+                    break
+            p.expect(")", "expected `,` or `)`")
+        head = p.last_end()
+        p.expect(":", "expected `:`")
+        body = block(p)
+        n = p.ast.add(Node(N_CASE, variant, binds.first, body, 0, 0, here, max(here, head)))
+        c.add(p.ast, n)
+    p.next()
+    return p.node(N_MATCH, subject, c.first, 0, pos)
+
+def enum_def(mut p: Parser) -> int:
+    diverges
+    pos = p.pos()
+    id = p.name()
+    end = p.last_end()
+    open_block(p)
+    c = Chain(0, 0)
+    while p.kind() != T_DEDENT and p.err < 0:
+        diverges
+        here = p.pos()
+        variant = p.name()
+        fields = Chain(0, 0)
+        if p.eat("("):
+            while not p.is_at(")") and p.err < 0:
+                diverges
+                at = p.pos()
+                field = p.name()
+                p.expect(":", "a field needs a name and a type, as in `size: int`")
+                t = type_expr(p)
+                f = p.node(N_FIELDDEF, field, t, 0, at)
+                fields.add(p.ast, f)
+                if not p.eat(","):
+                    break
+            p.expect(")", "expected `,` or `)`")
+        n = p.node(N_VARIANT, variant, fields.first, 0, here)
+        c.add(p.ast, n)
+        p.newline()
+    p.next()
+    return p.ast.add(Node(N_ENUMDEF, id, c.first, 0, 0, 0, pos, max(pos, end)))
 
 def for_rest(mut p: Parser, pos: int) -> int:
     diverges
@@ -788,6 +866,9 @@ def parse(text: list[u8]) -> Parsed:
             c.add(p.ast, n)
         elif p.is_at("def") or p.is_at("spec") or p.is_at("lemma"):
             n = function(p, False)
+            c.add(p.ast, n)
+        elif p.eat("enum"):
+            n = enum_def(p)
             c.add(p.ast, n)
         elif p.is_at("type") and not p.sees(1, "="):
             p.next()

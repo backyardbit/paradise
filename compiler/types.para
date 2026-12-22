@@ -26,11 +26,12 @@ K_INT = 5
 K_LIST = 6
 K_CLASS = 7
 K_NEW = 8               # a distinct type
+K_ENUM = 9
 
 class TypeInfo:
     kind: int
     elem: TypeId        # of a list, or the base of a distinct type
-    ref: int            # which class or distinct type
+    ref: int            # which class, distinct type or enum
     bits: int
     signed: bool
 

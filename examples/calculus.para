@@ -1,0 +1,133 @@
+# The simply typed lambda calculus, with variables counted from the nearest binder.
+# prints: \int. \int -> int. (#0 #1)
+# prints: type: int -> (int -> int) -> int
+# prints: after one step: \int -> int. (#0 5)
+# prints: no type: the argument's type doesn't match
+
+enum Type:
+    Int
+    Arrow(from_type: Type, to_type: Type)
+
+enum Term:
+    Num(value: int)
+    Var(index: int)
+    Lam(param: Type, body: Term)
+    App(fun: Term, arg: Term)
+
+enum Checked:
+    Ok(type: Type)
+    Bad(why: str)
+
+def type_of(t: Term, context: list[Type]) -> Checked:
+    match t:
+        case Num(_):
+            return Checked.Ok(Type.Int)
+        case Var(i):
+            if 0 <= i < len(context):
+                return Checked.Ok(context[len(context) - 1 - i])
+            return Checked.Bad("a variable isn't bound")
+        case Lam(param, body):
+            inner = context.copy()
+            inner.append(param)
+            match type_of(body, inner):
+                case Ok(b):
+                    return Checked.Ok(Type.Arrow(param, b))
+                case Bad(why):
+                    return Checked.Bad(why)
+        case App(f, a):
+            return apply(type_of(f, context), type_of(a, context))
+
+def apply(f: Checked, a: Checked) -> Checked:
+    match f:
+        case Bad(why):
+            return Checked.Bad(why)
+        case Ok(ft):
+            match a:
+                case Bad(why):
+                    return Checked.Bad(why)
+                case Ok(at):
+                    match ft:
+                        case Int:
+                            return Checked.Bad("a number can't be called")
+                        case Arrow(x, y):
+                            if x == at:
+                                return Checked.Ok(y)
+                            return Checked.Bad("the argument's type doesn't match")
+
+# Replaces variable `depth` with the closed term `by`.
+def subst(t: Term, depth: int, by: Term) -> Term:
+    match t:
+        case Num(_):
+            return t
+        case Var(i):
+            if i == depth:
+                return by
+            return t
+        case Lam(param, body):
+            return Term.Lam(param, subst(body, depth + 1, by))
+        case App(f, a):
+            return Term.App(subst(f, depth, by), subst(a, depth, by))
+
+def step(t: Term) -> Term:
+    match t:
+        case App(f, a):
+            match f:
+                case Lam(_, body):
+                    return subst(body, 0, a)
+                case _:
+                    return Term.App(step(f), a)
+        case _:
+            return t
+
+def show_type(t: Type, nested: bool):
+    match t:
+        case Int:
+            print("int", end="")
+        case Arrow(a, b):
+            if nested:
+                print("(", end="")
+            show_type(a, True)
+            print(" -> ", end="")
+            show_type(b, False)
+            if nested:
+                print(")", end="")
+
+def show(t: Term):
+    match t:
+        case Num(n):
+            print(n, end="")
+        case Var(i):
+            print("#", end="")
+            print(i, end="")
+        case Lam(param, body):
+            print("\\", end="")
+            show_type(param, False)
+            print(". ", end="")
+            show(body)
+        case App(f, a):
+            print("(", end="")
+            show(f)
+            print(" ", end="")
+            show(a)
+            print(")", end="")
+
+def report(t: Term):
+    match type_of(t, []):
+        case Ok(type):
+            print("type: ", end="")
+            show_type(type, False)
+            print()
+        case Bad(why):
+            print("no type:", why)
+
+def main():
+    # Takes a number and a function, and applies the function to the number.
+    fn = Type.Arrow(Type.Int, Type.Int)
+    flip = Term.Lam(Type.Int, Term.Lam(fn, Term.App(Term.Var(0), Term.Var(1))))
+    show(flip)
+    print()
+    report(flip)
+    print("after one step: ", end="")
+    show(step(Term.App(flip, Term.Num(5))))
+    print()
+    report(Term.App(flip, flip))

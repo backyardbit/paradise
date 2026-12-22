@@ -16,6 +16,15 @@ class Bag:
 class Tree:                                 #! contain itself
     kids: list[Tree]
 
+enum Shape:
+    Dot
+    Circle(radius: int)
+    Group(parts: list[Shape], name: str)
+    Circle(size: int)                       #! two variants called `Circle`
+
+enum Never:                                 #! no value of this type
+    More(rest: Never)
+
 LIMIT = 10
 START = UserId(1)
 
@@ -171,3 +180,51 @@ def names(p: Point) -> int:
     print(p)                                #! can't show
     h = bump                                #! no variable `bump`
     return 0
+
+def shapes(s: Shape, n: int, mut out: list[Shape]) -> int:
+    a = Shape.Dot
+    b = Shape.Circle(3)
+    c = a
+    d = a
+    e = Shape.Square(3)                     #! has no variant `Square`
+    f = Shape.Circle(True)                  #! expected `int`
+    g = Shape.Circle()                      #! is missing arguments
+    h = b.radius                            #! use `match`
+    same = a == b
+    out.append(s)
+    match n:                                #! needs an enum
+        case Dot:
+            pass
+    match s:                                #! doesn't handle `Group`
+        case Dot:
+            pass
+        case Circle(r):
+            pass
+    match s:
+        case Circle(r):
+            r = 4                           #! can't be changed
+        case Square(q):                     #! has no variant `Square`
+            pass
+        case Circle(q):                     #! already handled
+            pass
+        case Group(parts, name):
+            parts.append(a)                 #! can't be changed
+            mine = parts                    #! only borrowed here
+        case _:
+            pass
+        case Dot:                           #! can never match
+            pass
+    match s:
+        case Circle(n):                     #! already a variable `n`
+            pass
+        case Group(parts):                  #! is missing arguments
+            pass
+        case _:
+            pass
+    match s:
+        case Circle(r):
+            return r
+        case Group(parts, _):
+            return len(parts)
+        case Dot:
+            return 0
