@@ -157,3 +157,8 @@ theorem zero_add (n : Num) : Eq_1 Num (add zero n) n := refl_1 Num n
 
 # The first step of Girard's paradox is fine one universe up, where it can no longer be applied to itself.
 def U : Type 1 := (X : Type) -> (((X -> Prop) -> Prop) -> X) -> (X -> Prop) -> Prop
+
+# A proposition can come out of a variable. What has that type is still a proof.
+theorem proofs_of_a_computed_proposition (X : (U : Type) -> U) (R : X Prop -> Prop) (a b : X Prop) (r : R a) : R b := r
+theorem proofs_of_an_applied_one (X : (U : Type) -> U) (R : X (Prop -> Prop) True -> Prop) (a b : X (Prop -> Prop) True) (r : R a) : R b := r
+theorem a_computed_proposition (X : (U : Type) -> U) (R : Prop -> Prop) (r : R (X Prop)) : R (X Prop) := r

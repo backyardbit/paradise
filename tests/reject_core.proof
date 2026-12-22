@@ -115,3 +115,8 @@ theorem two_plus_two_is_five : Eq_1 Num (add two two) five := refl_1 Num four   
 theorem zero_is_one : Eq_1 Num zero (succ zero) := refl_1 Num zero                        #! to have type
 theorem add_commutes_by_computation (m n : Num) : Eq_1 Num (add m n) (add n m) := refl_1 Num (add m n)     #! to have type
 theorem five_is_four : Eq_1 Num (let n : Num := five in n) four := refl_1 Num five        #! to have type
+
+# A proposition that comes out of a variable is not a proof, and neither is data that does.
+theorem computed_propositions_differ (X : (U : Type) -> U) (R : Prop -> Prop) (r : R (X Prop)) : R True := r   #! but its type is `R (X Prop)`
+theorem computed_data_differs (X : (U : Type 1) -> U) (R : X Type -> Prop) (a b : X Type) (r : R a) : R b := r   #! to have type `R b`, but its type is `R a`
+theorem applied_propositions_differ (X : (U : Type) -> U) (R : Prop -> Prop) (r : R (X (Prop -> Prop) True)) : R (X (Prop -> Prop) (X Prop)) := r   #! to have type

@@ -255,6 +255,35 @@ inductive Unit : Type
 
 def from_empty (A : Type) (e : Empty) : A := Empty.rec[Type] (fun (x : Empty) => A) e
 
+# Numbers as trees: `W.sup` takes a boolean and one branch if it is true, and none if it is false.
+# Reading one back as a `Nat` uses the results for the branches, which come as a function.
+def Branch (b : Bool) : Type := Bool.rec[Type 1] (fun (x : Bool) => Type) Empty Unit b
+def WNat : Type := W Bool Branch
+def wzero : WNat := W.sup Bool Branch Bool.false (fun (e : Empty) => Empty.rec[Type] (fun (x : Empty) => WNat) e)
+def wsucc (n : WNat) : WNat := W.sup Bool Branch Bool.true (fun (u : Unit) => n)
+def to_nat (w : WNat) : Nat :=
+  W.rec[Type] Bool Branch (fun (x : WNat) => Nat)
+    (fun (a : Bool) (f : Branch a -> WNat) (r : Branch a -> Nat) =>
+      Bool.rec[Type] (fun (b : Bool) => (Branch b -> Nat) -> Nat)
+        (fun (g : Empty -> Nat) => Nat.zero) (fun (g : Unit -> Nat) => Nat.succ (g Unit.star)) a r) w
+theorem to_nat_example : Eq Nat (to_nat (wsucc (wsucc (wsucc wzero)))) three := Eq.refl Nat three
+theorem to_nat_succ (w : WNat) : Eq Nat (to_nat (wsucc w)) (Nat.succ (to_nat w)) := Eq.refl Nat (Nat.succ (to_nat w))
+
+# An argument that takes two arguments itself, into an index that depends on them.
+inductive Family : Nat -> Type
+| any (n : Nat) : Family n
+| all (f : (m : Nat) -> Bool -> Family (add m m)) : Family Nat.zero
+
+def weigh (n : Nat) (x : Family n) : Nat :=
+  Family.rec[Type] (fun (k : Nat) (y : Family k) => Nat) (fun (k : Nat) => k)
+    (fun (f : (m : Nat) -> Bool -> Family (add m m)) (r : (m : Nat) -> Bool -> Nat) => add (r one Bool.true) (r two Bool.false)) n x
+def a_family : Family Nat.zero := Family.all (fun (m : Nat) (b : Bool) => Family.any (add m m))
+theorem weigh_example : Eq Nat (weigh Nat.zero a_family) six := Eq.refl Nat six
+theorem weigh_index (n : Nat) (x : Family n) : Le Nat.zero (weigh n x) := zero_le (weigh n x)
+theorem family_induction (P : (n : Nat) -> Family n -> Prop) (a : (n : Nat) -> P n (Family.any n))
+    (b : (f : (m : Nat) -> Bool -> Family (add m m)) -> ((m : Nat) -> (c : Bool) -> P (add m m) (f m c)) -> P Nat.zero (Family.all f))
+    (n : Nat) (x : Family n) : P n x := Family.rec[Prop] P a b n x
+
 # A type that holds types is one universe up, and so is a recursor that computes a type from it.
 inductive Code : Type 1
 | of : Type -> Code
