@@ -1,0 +1,111 @@
+# Terms as text, for error messages. Nothing here is trusted.
+
+# The names of the variables in scope and their types, nearest first.
+enum Scope:
+    Empty
+    Bind(name: int, type: Value, rest: Scope)
+
+def scope_name(scope: Scope, index: int) -> int:
+    s = scope
+    for i in range(index):
+        match s:
+            case Empty:
+                return -1
+            case Bind(_, _, rest):
+                s = rest
+    match s:
+        case Empty:
+            return -1
+        case Bind(name, _, _):
+            return name
+
+def scope_type(scope: Scope, index: int) -> Value:
+    s = scope
+    for i in range(index):
+        match s:
+            case Empty:
+                return Value.Bad
+            case Bind(_, _, rest):
+                s = rest
+    match s:
+        case Empty:
+            return Value.Bad
+        case Bind(_, type, _):
+            return type
+
+def put_name(mut out: list[u8], names: list[list[u8]], id: int):
+    if 0 <= id < len(names):
+        put(out, names[id])
+    else:
+        put(out, "_")
+
+# `tight` is 0 where anything fits, 1 where a binder needs brackets, and 2 where an application does too.
+def put_term(mut out: list[u8], names: list[list[u8]], ds: list[Decl], scope: Scope, t: Term, tight: int):
+    diverges
+    match t:
+        case Var(index):
+            put_name(out, names, scope_name(scope, index))
+        case Sort(level):
+            if level == 0:
+                put(out, "Prop")
+            elif level == 1:
+                put(out, "Type")
+            else:
+                if tight == 2:
+                    put(out, "(")
+                put(out, "Type ")
+                put_int(out, level - 1)
+                if tight == 2:
+                    put(out, ")")
+        case Const(id):
+            if 0 <= id < len(ds):
+                put_name(out, names, ds[id].name)
+            else:
+                put(out, "?")
+        case Pi(name, domain, body):
+            if tight > 0:
+                put(out, "(")
+            if mentions(body, 0):
+                put(out, "(")
+                put_name(out, names, name)
+                put(out, " : ")
+                put_term(out, names, ds, scope, domain, 0)
+                put(out, ")")
+            else:
+                put_term(out, names, ds, scope, domain, 1)
+            put(out, " -> ")
+            put_term(out, names, ds, Scope.Bind(name, Value.Bad, scope), body, 0)
+            if tight > 0:
+                put(out, ")")
+        case Lam(name, domain, body):
+            if tight > 0:
+                put(out, "(")
+            put(out, "fun (")
+            put_name(out, names, name)
+            put(out, " : ")
+            put_term(out, names, ds, scope, domain, 0)
+            put(out, ") => ")
+            put_term(out, names, ds, Scope.Bind(name, Value.Bad, scope), body, 0)
+            if tight > 0:
+                put(out, ")")
+        case App(fn, arg):
+            if tight == 2:
+                put(out, "(")
+            put_term(out, names, ds, scope, fn, 1)
+            put(out, " ")
+            put_term(out, names, ds, scope, arg, 2)
+            if tight == 2:
+                put(out, ")")
+        case Let(name, type, value, body):
+            if tight > 0:
+                put(out, "(")
+            put(out, "let ")
+            put_name(out, names, name)
+            put(out, " : ")
+            put_term(out, names, ds, scope, type, 0)
+            put(out, " := ")
+            put_term(out, names, ds, scope, value, 0)
+            put(out, " in ")
+            put_term(out, names, ds, Scope.Bind(name, Value.Bad, scope), body, 0)
+            if tight > 0:
+                put(out, ")")

@@ -1,0 +1,35 @@
+# Every line marked `#!` must be rejected with a message containing that text, and no other line may be.
+) Type                                              #! expected `def` or `theorem`
+def good : Type 1 := Type
+
+def : Type 1 := Type                                #! expected a name
+def fun : Type 1 := Type                            #! expected a name
+def Type : Type 1 := Type                           #! expected a name
+def no_colon Type 1 := Type                         #! expected `:` and a type
+def no_type : := Type                               #! expected a term
+def no_value : Type 1                               #! expected `:=` and a value
+def equals_sign : Type 1 = Type                     #! unexpected character
+def no_term : Type 1 :=                             #! expected a term
+def open_bracket : Type 1 := (Type                  #! expected `)`
+def close_bracket : Type 1 := Type)                 #! expected the next declaration
+def bare_parameter : Type -> Type := fun x => x     #! expected a parameter, as in `fun (x : A) => x`
+def no_arrow : Type -> Type := fun (x : Type) x     #! expected `=>`
+def no_body : Type -> Type := fun (x : Type) =>     #! expected a term
+def let_no_type : Type 1 := let x := Type in x      #! expected `:` and a type, as in `let x : A := v in t`
+def let_no_value : Type 1 := let x : Type 1 in x    #! expected `:=`
+def let_no_in : Type 1 := let x : Type 1 := Type    #! expected `in`
+def binder_no_arrow : Type 1 := (A : Type) A        #! expected `->`
+def binder_keyword (fun : Type) : Type 1 := Type    #! expected `:` and a type
+def binder_open (A : Type : Type 1 := A             #! expected `)`
+def number : Type 1 := 5                            #! expected a term
+def comma : Type 1 := Type, Type                    #! unexpected character
+def unicode : Type 1 := Type → Type                 #! unexpected character
+def unknown : Type 1 := missing                     #! there is no `missing`
+def itself : Type := itself                         #! there is no `itself`
+def out_of_scope : (A : Type) -> A -> A := fun (A : Type) (x : A) => y          #! there is no `y`
+def scope_ended : (A : Type) -> Type := A           #! there is no `A`
+def good : Type 1 := Type                           #! `good` is already defined
+def arrow_has_no_name : Type -> Type := _           #! there is no `_`
+def keyword_as_term : Type 1 := in                  #! expected a term
+
+def still_good : Type 1 := good -> good

@@ -1,0 +1,239 @@
+# Evaluation and conversion.
+#
+# A term is evaluated in an environment that gives each of its variables a value. Evaluation unfolds
+# definitions and `let` and applies functions, but it stops at binders: a function is kept as its body
+# together with its environment. To look under a binder, give it a fresh variable.
+#
+# Only terms that have passed the type checker may be evaluated. Anything else can loop.
+
+enum Value:
+    Bad                              # from a term that should never have been evaluated. Equal to nothing
+    Sort(level: int)
+    Pi(name: int, env: Env, domain: Term, body: Term)
+    Lam(name: int, env: Env, domain: Term, body: Term)
+    Rigid(head: Head, args: list[Value])     # something that can't compute, applied to arguments
+
+enum Head:
+    Var(level: int, name: int, type: Value)  # counted from the outermost binder, which is 0
+    Const(id: int)                           # a proof, which is never unfolded
+
+enum Env:
+    Empty
+    Bind(value: Value, rest: Env)
+
+class Decl:
+    name: int
+    type: Term
+    type_value: Value
+    value: Value                     # what the name evaluates to
+    proof: bool                      # whether its type is a proposition
+
+def lookup(env: Env, index: int) -> Value:
+    e = env
+    for i in range(index):
+        match e:
+            case Empty:
+                return Value.Bad
+            case Bind(_, rest):
+                e = rest
+    match e:
+        case Empty:
+            return Value.Bad
+        case Bind(value, _):
+            return value
+
+def fresh(level: int, name: int, type: Value) -> Value:
+    return Value.Rigid(Head.Var(level, name, type), [])
+
+def eval(ds: list[Decl], env: Env, t: Term) -> Value:
+    diverges
+    match t:
+        case Var(index):
+            return lookup(env, index)
+        case Sort(level):
+            return Value.Sort(level)
+        case Const(id):
+            if 0 <= id < len(ds):
+                return ds[id].value
+            return Value.Bad
+        case Pi(name, domain, body):
+            return Value.Pi(name, env, domain, body)
+        case Lam(name, domain, body):
+            return Value.Lam(name, env, domain, body)
+        case App(fn, arg):
+            return apply(ds, eval(ds, env, fn), eval(ds, env, arg))
+        case Let(_, _, value, body):
+            return eval(ds, Env.Bind(eval(ds, env, value), env), body)
+
+def apply(ds: list[Decl], f: Value, a: Value) -> Value:
+    diverges
+    match f:
+        case Lam(_, env, _, body):
+            return eval(ds, Env.Bind(a, env), body)
+        case Rigid(head, args):
+            more = args.copy()
+            more.append(a)
+            return Value.Rigid(head, more)
+        case _:
+            return Value.Bad
+
+# The type of a variable or constant.
+def head_type(ds: list[Decl], head: Head) -> Value:
+    match head:
+        case Var(_, _, type):
+            return type
+        case Const(id):
+            if 0 <= id < len(ds):
+                return ds[id].type_value
+            return Value.Bad
+
+# The type of `head` applied to `args`.
+def rigid_type(ds: list[Decl], head: Head, args: list[Value]) -> Value:
+    diverges
+    t = head_type(ds, head)
+    for a in args:
+        match t:
+            case Pi(_, env, _, body):
+                t = eval(ds, Env.Bind(a, env), body)
+            case _:
+                return Value.Bad
+    return t
+
+# Whether the type `t` is a proposition, which means that its own type is `Prop`.
+# `size` is the number of variables in scope, here and below.
+def is_prop(ds: list[Decl], size: int, t: Value) -> bool:
+    diverges
+    match t:
+        case Pi(name, env, domain, body):
+            # A function type is a proposition exactly when its results are.
+            x = fresh(size, name, eval(ds, env, domain))
+            return is_prop(ds, size + 1, eval(ds, Env.Bind(x, env), body))
+        case Rigid(head, args):
+            match rigid_type(ds, head, args):
+                case Sort(level):
+                    return level == 0
+                case _:
+                    return False
+        case _:
+            return False
+
+# Whether `v` is a proof, which means that its type is a proposition. The head of `v` decides it,
+# because a function is a proof exactly when its results are.
+def is_proof(ds: list[Decl], size: int, v: Value) -> bool:
+    diverges
+    match v:
+        case Lam(name, env, domain, body):
+            x = fresh(size, name, eval(ds, env, domain))
+            return is_proof(ds, size + 1, eval(ds, Env.Bind(x, env), body))
+        case Rigid(head, _):
+            match head:
+                case Var(_, _, type):
+                    return is_prop(ds, size, type)
+                case Const(id):
+                    return 0 <= id < len(ds) and ds[id].proof
+        case _:
+            return False
+
+def same_head(a: Head, b: Head) -> bool:
+    match a:
+        case Var(level, _, _):
+            match b:
+                case Var(other, _, _):
+                    return level == other
+                case _:
+                    return False
+        case Const(id):
+            match b:
+                case Const(other):
+                    return id == other
+                case _:
+                    return False
+
+# Whether `a` and `b` are equal by definition. They must have the same type, or both be types.
+# Any two proofs of one proposition are equal.
+def conv(ds: list[Decl], size: int, a: Value, b: Value) -> bool:
+    diverges
+    if same(ds, size, a, b):
+        return True
+    return is_proof(ds, size, a) and is_proof(ds, size, b)
+
+# Equal without looking at whether they are proofs, though their parts still may be.
+def same(ds: list[Decl], size: int, a: Value, b: Value) -> bool:
+    diverges
+    # A function equals anything that gives equal results: `f` and `fun x => f x` are the same.
+    match a:
+        case Lam(name, env, domain, body):
+            d = eval(ds, env, domain)
+            match b:
+                case Lam(_, env2, domain2, _):
+                    if not conv(ds, size, d, eval(ds, env2, domain2)):
+                        return False
+                case _:
+                    pass
+            x = fresh(size, name, d)
+            return conv(ds, size + 1, eval(ds, Env.Bind(x, env), body), apply(ds, b, x))
+        case _:
+            pass
+    match b:
+        case Lam(name, env, domain, _):
+            x = fresh(size, name, eval(ds, env, domain))
+            return conv(ds, size + 1, apply(ds, a, x), apply(ds, b, x))
+        case _:
+            pass
+    match a:
+        case Sort(level):
+            match b:
+                case Sort(other):
+                    return level == other
+                case _:
+                    return False
+        case Pi(name, env, domain, body):
+            match b:
+                case Pi(_, env2, domain2, body2):
+                    d = eval(ds, env, domain)
+                    if not conv(ds, size, d, eval(ds, env2, domain2)):
+                        return False
+                    x = fresh(size, name, d)
+                    return conv(ds, size + 1, eval(ds, Env.Bind(x, env), body), eval(ds, Env.Bind(x, env2), body2))
+                case _:
+                    return False
+        case Rigid(head, args):
+            match b:
+                case Rigid(head2, args2):
+                    if not same_head(head, head2) or len(args) != len(args2):
+                        return False
+                    for i in range(len(args)):
+                        if not conv(ds, size, args[i], args2[i]):
+                            return False
+                    return True
+                case _:
+                    return False
+        case _:
+            return False
+
+# Turns a value back into a term in a scope of `size` variables, computing under every binder.
+def quote(ds: list[Decl], size: int, v: Value) -> Term:
+    diverges
+    match v:
+        case Bad:
+            return Term.Const(-1)
+        case Sort(level):
+            return Term.Sort(level)
+        case Pi(name, env, domain, body):
+            d = eval(ds, env, domain)
+            x = fresh(size, name, d)
+            return Term.Pi(name, quote(ds, size, d), quote(ds, size + 1, eval(ds, Env.Bind(x, env), body)))
+        case Lam(name, env, domain, body):
+            d = eval(ds, env, domain)
+            x = fresh(size, name, d)
+            return Term.Lam(name, quote(ds, size, d), quote(ds, size + 1, eval(ds, Env.Bind(x, env), body)))
+        case Rigid(head, args):
+            t = Term.Const(-1)
+            match head:
+                case Var(level, _, _):
+                    t = Term.Var(size - 1 - level)
+                case Const(id):
+                    t = Term.Const(id)
+            for a in args:
+                t = Term.App(t, quote(ds, size, a))
+            return t

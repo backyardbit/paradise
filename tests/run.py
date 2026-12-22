@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests the compiler itself. Paradise programs don't need these; a compiler that isn't verified yet does."""
+"""Tests the compiler and the proof checker. Paradise programs don't need these; a compiler that isn't verified yet does."""
 import glob, os, re, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -7,8 +7,9 @@ COMPILER = os.path.join(ROOT, "build", "paradise")
 bad = 0
 
 
-def check(*files):
-    r = subprocess.run([COMPILER, "check", *files], capture_output=True, text=True)
+def check(*files, program=COMPILER):
+    r = subprocess.run([program, "check", *files], capture_output=True, text=True,
+                       env=dict(os.environ, ASAN_OPTIONS="detect_leaks=0"))
     return r.returncode, r.stdout + r.stderr
 
 
@@ -18,12 +19,13 @@ def report(ok, name, detail=""):
     print(("ok    " if ok else "FAIL  ") + name + ("\n" + detail if detail and not ok else ""))
 
 
-for f in sorted(glob.glob(os.path.join(ROOT, "tests", "reject_*.para"))):
+def rejects(f, program, label=""):
+    """Every line marked `#!` must give an error containing that text, and no other line may give one."""
     want = {}
     for i, line in enumerate(open(f), 1):
         if "  #! " in line:
             want[i] = line.split("  #! ")[1].strip()
-    code, out = check(f)
+    code, out = check(f, program=program)
     got = {}
     for m in re.finditer(r"^error: (.*)\n  --> .*:(\d+):\d+$", out, re.M):
         got.setdefault(int(m[2]), []).append(m[1])
@@ -32,10 +34,18 @@ for f in sorted(glob.glob(os.path.join(ROOT, "tests", "reject_*.para"))):
     problems += [f"  line {i}: unexpected {g}" for i, g in got.items() if i not in want]
     if code != 1:
         problems.append(f"  exit status {code}\n{out[-2000:]}")
-    report(not problems, f"{os.path.relpath(f, ROOT)} ({len(want)} expected errors)", "\n".join(sorted(problems)))
+    report(not problems, f"{os.path.relpath(f, ROOT)} ({len(want)} expected errors){label}", "\n".join(sorted(problems)))
+
+
+for f in sorted(glob.glob(os.path.join(ROOT, "tests", "reject_*.para"))):
+    rejects(f, COMPILER)
 
 sources = [os.path.join(ROOT, "compiler", n + ".para") for n in ("lexer", "ast", "parser", "types", "checker", "main")]
-for name, files in [("the compiler's own source", sources)] + [(os.path.relpath(f, ROOT), [f]) for f in sorted(glob.glob(os.path.join(ROOT, "examples", "*.para")))]:
+kernel = [os.path.join(ROOT, "kernel", n + ".para") for n in ("term", "eval", "show", "check", "syntax", "main")]
+programs = [("the compiler's own source", sources), ("the proof checker's own source", kernel),
+            # The prover will call the proof checker from inside the compiler, so their names must not clash.
+            ("the compiler and the proof checker together", sources[:-1] + kernel[:-2])]
+for name, files in programs + [(os.path.relpath(f, ROOT), [f]) for f in sorted(glob.glob(os.path.join(ROOT, "examples", "*.para")))]:
     code, out = check(*files)
     report(code == 0, name, out[:3000])
 
@@ -50,5 +60,21 @@ for f in sorted(glob.glob(os.path.join(ROOT, "examples", "*.para"))):
         env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
         out = subprocess.run([exe], capture_output=True, text=True, env=env).stdout if cc.returncode == 0 else c.stderr + cc.stderr
         report(out == want, "running " + os.path.relpath(f, ROOT), f"  expected {want!r}\n  got      {out!r}")
+
+# The proof checker's tests run twice: as built, and with the sanitizers, because a memory error or an
+# overflow inside it could make it accept a false proof.
+KERNEL = os.path.join(ROOT, "build", "kernel")
+SANITIZED = os.path.join(ROOT, "build", "test_kernel")
+c = subprocess.run([STAGE0, *kernel], capture_output=True, text=True)
+cc = subprocess.run(["clang", "-O1", "-w", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-x", "c", "-", "-o", SANITIZED],
+                    input=c.stdout, capture_output=True, text=True)
+report(cc.returncode == 0, "building the proof checker with sanitizers", c.stderr + cc.stderr)
+for program, label in [(KERNEL, ""), (SANITIZED, ", with sanitizers")]:
+    for f in sorted(glob.glob(os.path.join(ROOT, "tests", "reject_*.proof"))):
+        rejects(f, program, label)
+    for f in sorted(glob.glob(os.path.join(ROOT, "tests", "accept_*.proof"))):
+        code, out = check(f, program=program)
+        # Only this exact outcome counts. A crash, a timeout or anything else is a failure.
+        report(code == 0 and out.startswith("proofs ok: "), os.path.relpath(f, ROOT) + label, out[:3000])
 
 sys.exit(bad > 0)

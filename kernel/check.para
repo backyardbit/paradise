@@ -1,0 +1,177 @@
+# The typing rules. A declaration joins the others only if all of it passes.
+
+class Kernel:
+    decls: list[Decl]
+    names: list[list[u8]]
+    failed: bool                     # whether the declaration being checked has been rejected
+    why: list[u8]
+
+    def fail(mut self, msg: list[u8]):
+        if not self.failed:
+            self.failed = True
+            self.why = msg.copy()
+
+# The variables in scope: their values, which are themselves unless `let` defined them, and their types.
+class Ctx:
+    env: Env
+    scope: Scope
+    size: int
+
+def bind(c: Ctx, name: int, type: Value) -> Ctx:
+    return Ctx(Env.Bind(fresh(c.size, name, type), c.env), Scope.Bind(name, type, c.scope), c.size + 1)
+
+def define(c: Ctx, name: int, value: Value, type: Value) -> Ctx:
+    return Ctx(Env.Bind(value, c.env), Scope.Bind(name, type, c.scope), c.size + 1)
+
+# An error made of fixed text around a term and up to two types.
+def complain(mut k: Kernel, c: Ctx, a: list[u8], t: Term, b: list[u8], x: Value, d: list[u8], y: Value, e: list[u8]):
+    diverges
+    if k.failed:
+        return
+    m: list[u8] = []
+    put(m, a)
+    put_term(m, k.names, k.decls, c.scope, t, 0)
+    put(m, b)
+    put_term(m, k.names, k.decls, c.scope, quote(k.decls, c.size, x), 0)
+    put(m, d)
+    if len(e) > 0:
+        put_term(m, k.names, k.decls, c.scope, quote(k.decls, c.size, y), 0)
+        put(m, e)
+    k.fail(m)
+
+# The type of `t`. After an error the result means nothing, so callers must look at `k.failed`.
+def infer(mut k: Kernel, c: Ctx, t: Term) -> Value:
+    diverges
+    match t:
+        case Var(index):
+            if not 0 <= index < c.size:
+                k.fail("a variable is out of scope")
+                return Value.Bad
+            return scope_type(c.scope, index)
+        case Sort(level):
+            if not 0 <= level <= MAX_LEVEL:
+                k.fail("this universe level is too large")
+                return Value.Bad
+            return Value.Sort(level + 1)
+        case Const(id):
+            if not 0 <= id < len(k.decls):
+                k.fail("a name refers to nothing")
+                return Value.Bad
+            return k.decls[id].type_value
+        case Pi(name, domain, body):
+            from_level = infer_sort(k, c, domain)
+            if k.failed:
+                return Value.Bad
+            to_level = infer_sort(k, bind(c, name, eval(k.decls, c.env, domain)), body)
+            if k.failed:
+                return Value.Bad
+            # A function type whose results are proofs is a proposition, whatever it takes.
+            if to_level == 0:
+                return Value.Sort(0)
+            return Value.Sort(max(from_level, to_level))
+        case Lam(name, domain, body):
+            infer_sort(k, c, domain)
+            if k.failed:
+                return Value.Bad
+            inner = bind(c, name, eval(k.decls, c.env, domain))
+            result = infer(k, inner, body)
+            if k.failed:
+                return Value.Bad
+            return Value.Pi(name, c.env, domain, quote(k.decls, inner.size, result))
+        case App(fn, arg):
+            ft = infer(k, c, fn)
+            if k.failed:
+                return Value.Bad
+            match ft:
+                case Pi(_, env, domain, body):
+                    check_term(k, c, arg, eval(k.decls, env, domain))
+                    if k.failed:
+                        return Value.Bad
+                    return eval(k.decls, Env.Bind(eval(k.decls, c.env, arg), env), body)
+                case _:
+                    complain(k, c, "`", fn, "` has type `", ft, "`, which isn't a function type, so it can't be applied", ft, "")
+                    return Value.Bad
+        case Let(name, type, value, body):
+            inner = let_ctx(k, c, name, type, value)
+            if k.failed:
+                return Value.Bad
+            return infer(k, inner, body)
+
+# The level of the sort that the type `t` is in.
+def infer_sort(mut k: Kernel, c: Ctx, t: Term) -> int:
+    diverges
+    ty = infer(k, c, t)
+    if k.failed:
+        return 0
+    match ty:
+        case Sort(level):
+            return level
+        case _:
+            complain(k, c, "expected a type, but `", t, "` has type `", ty, "`", ty, "")
+            return 0
+
+# The scope inside `let name : type := value`.
+def let_ctx(mut k: Kernel, c: Ctx, name: int, type: Term, value: Term) -> Ctx:
+    diverges
+    infer_sort(k, c, type)
+    if k.failed:
+        return c
+    tv = eval(k.decls, c.env, type)
+    check_term(k, c, value, tv)
+    if k.failed:
+        return c
+    return define(c, name, eval(k.decls, c.env, value), tv)
+
+# Checks that `t` has type `want`.
+def check_term(mut k: Kernel, c: Ctx, t: Term, want: Value):
+    diverges
+    match t:
+        case Lam(name, domain, body):
+            match want:
+                case Pi(_, env, want_domain, want_body):
+                    infer_sort(k, c, domain)
+                    if k.failed:
+                        return
+                    d = eval(k.decls, c.env, domain)
+                    wd = eval(k.decls, env, want_domain)
+                    if not conv(k.decls, c.size, d, wd):
+                        complain(k, c, "`", t, "` takes a `", d, "`, but a function that takes a `", wd, "` is expected")
+                        return
+                    inner = bind(c, name, d)
+                    check_term(k, inner, body, eval(k.decls, Env.Bind(lookup(inner.env, 0), env), want_body))
+                    return
+                case _:
+                    pass
+        case Let(name, type, value, body):
+            inner = let_ctx(k, c, name, type, value)
+            if k.failed:
+                return
+            check_term(k, inner, body, want)
+            return
+        case _:
+            pass
+    got = infer(k, c, t)
+    if k.failed:
+        return
+    if not conv(k.decls, c.size, got, want):
+        complain(k, c, "expected `", t, "` to have type `", want, "`, but its type is `", got, "`")
+
+# Adds `name : type := value`. A theorem must state a proposition.
+def add_definition(mut k: Kernel, name: int, type: Term, value: Term, theorem: bool):
+    diverges
+    top = Ctx(Env.Empty, Scope.Empty, 0)
+    level = infer_sort(k, top, type)
+    if k.failed:
+        return
+    tv = eval(k.decls, Env.Empty, type)
+    if theorem and level != 0:
+        complain(k, top, "a theorem must state a proposition, but `", type, "` is in `", Value.Sort(level), "`", tv, "")
+        return
+    check_term(k, top, value, tv)
+    if k.failed:
+        return
+    # Proofs are never unfolded: any two proofs of one proposition are equal anyway.
+    v = Value.Rigid(Head.Const(len(k.decls)), [])
+    if level != 0:
+        v = eval(k.decls, Env.Empty, value)
+    k.decls.append(Decl(name, type, tv, v, level == 0))

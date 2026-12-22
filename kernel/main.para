@@ -1,0 +1,88 @@
+# The command line: `kernel check FILE...`. The files are read as one, in order.
+
+class ProofSource:
+    text: list[u8]
+    names: list[list[u8]]
+    starts: list[int]
+
+def load_proofs(paths: list[list[u8]], mut src: ProofSource) -> bool:
+    for p in paths:
+        data: list[u8] = []
+        if not read_file(p, data):
+            print("kernel: can't read ", end="")
+            write(p)
+            print()
+            return False
+        src.names.append(p.copy())
+        src.starts.append(len(src.text))
+        put(src.text, data)
+        if len(data) > 0 and data[-1] != "\n":
+            src.text.append("\n")
+    return True
+
+def proof_error(src: ProofSource, pos: int, msg: list[u8]):
+    at = max(0, min(pos, len(src.text)))
+    file = 0
+    for i, s in enumerate(src.starts):
+        if s <= at:
+            file = i
+    line_start = 0
+    number = 1
+    if file < len(src.starts):
+        line_start = src.starts[file]
+    for i in range(line_start, at):
+        if src.text[i] == "\n":
+            number += 1
+            line_start = i + 1
+    print("error: ", end="")
+    write(msg)
+    print("\n  --> ", end="")
+    if file < len(src.names):
+        write(src.names[file])
+    print(":", end="")
+    print(number, end=":")
+    print(at - line_start + 1)
+    print()
+
+def check_proofs(src: ProofSource) -> int:
+    diverges
+    toks: list[ProofToken] = []
+    proof_tokens(src.text, toks)
+    p = ProofParser(src.text.copy(), toks, 0, -1, [], [])
+    k = Kernel([], [], False, [])
+    errors = 0
+    while p.kind() != P_END:
+        diverges
+        p.err = -1
+        p.scope = []
+        k.failed = False
+        at = p.pos()
+        if p.eat("def"):
+            at = definition(p, k, False)
+        elif p.eat("theorem"):
+            at = definition(p, k, True)
+        else:
+            p.next()
+            p.fail(at, "expected `def` or `theorem`")
+        if p.err >= 0:
+            proof_error(src, p.err, p.msg)
+            errors += 1
+        elif k.failed:
+            proof_error(src, at, k.why)
+            errors += 1
+    if errors > 0:
+        print(errors, "errors")
+        return 1
+    print("proofs ok:", len(k.decls), "declarations")
+    return 0
+
+def main() -> int:
+    diverges
+    argv = args()
+    if len(argv) < 2 or argv[0] != "check":
+        print("usage: kernel check FILE.proof...")
+        return 2
+    src = ProofSource([], [], [])
+    if not load_proofs(argv[1:], src):
+        return 2
+    return check_proofs(src)
