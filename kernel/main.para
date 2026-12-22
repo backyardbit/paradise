@@ -61,9 +61,11 @@ def check_proofs(src: ProofSource) -> int:
             at = definition(p, k, False)
         elif p.eat("theorem"):
             at = definition(p, k, True)
+        elif p.eat("inductive"):
+            at = inductive(p, k)
         else:
             p.next()
-            p.fail(at, "expected `def` or `theorem`")
+            p.fail(at, "expected `def`, `theorem` or `inductive`")
         if p.err >= 0:
             proof_error(src, p.err, p.msg)
             errors += 1

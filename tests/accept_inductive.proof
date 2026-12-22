@@ -1,0 +1,334 @@
+# Inductive types, their recursors, and what the recursors compute. All of this must be accepted.
+
+# ---- Logic
+
+inductive False : Prop
+
+inductive True : Prop
+| intro : True
+
+inductive And (A B : Prop) : Prop
+| intro : A -> B -> And A B
+
+inductive Or (A B : Prop) : Prop
+| inl : A -> Or A B
+| inr : B -> Or A B
+
+inductive Exists (A : Type) (P : A -> Prop) : Prop
+| intro (a : A) (h : P a) : Exists A P
+
+def Not (A : Prop) : Prop := A -> False
+
+theorem and_left (A B : Prop) (h : And A B) : A :=
+  And.rec[Prop] A B (fun (x : And A B) => A) (fun (a : A) (b : B) => a) h
+theorem and_right (A B : Prop) (h : And A B) : B :=
+  And.rec[Prop] A B (fun (x : And A B) => B) (fun (a : A) (b : B) => b) h
+theorem and_swap (A B : Prop) (h : And A B) : And B A :=
+  And.intro B A (and_right A B h) (and_left A B h)
+theorem or_swap (A B : Prop) (h : Or A B) : Or B A :=
+  Or.rec[Prop] A B (fun (x : Or A B) => Or B A) (fun (a : A) => Or.inr B A a) (fun (b : B) => Or.inl B A b) h
+theorem or_elim (A B C : Prop) (h : Or A B) (f : A -> C) (g : B -> C) : C :=
+  Or.rec[Prop] A B (fun (x : Or A B) => C) f g h
+theorem exists_elim (A : Type) (P : A -> Prop) (C : Prop) (h : Exists A P) (k : (a : A) -> P a -> C) : C :=
+  Exists.rec[Prop] A P (fun (x : Exists A P) => C) k h
+theorem not_false : Not False := fun (h : False) => h
+theorem contradiction (A : Prop) (a : A) (n : Not A) : False := n a
+
+# A proposition without constructors has no proofs, so anything follows from one: data as well as proofs.
+theorem explosion (A : Prop) (h : False) : A := False.rec[Prop] (fun (x : False) => A) h
+def absurd (A : Type) (h : False) : A := False.rec[Type] (fun (x : False) => A) h
+def absurd_1 (A : Type 1) (h : False) : A := False.rec[Type 1] (fun (x : False) => A) h
+def absurd_type (h : False) : Type := False.rec[Type 1] (fun (x : False) => Type) h
+
+# ---- Equality
+
+inductive Eq (A : Type) (a : A) : A -> Prop
+| refl : Eq A a a
+
+theorem symm (A : Type) (a b : A) (h : Eq A a b) : Eq A b a :=
+  Eq.rec[Prop] A a (fun (c : A) (e : Eq A a c) => Eq A c a) (Eq.refl A a) b h
+theorem trans (A : Type) (a b c : A) (h1 : Eq A a b) (h2 : Eq A b c) : Eq A a c :=
+  Eq.rec[Prop] A b (fun (d : A) (e : Eq A b d) => Eq A a d) h1 c h2
+theorem congr (A B : Type) (f : A -> B) (a b : A) (h : Eq A a b) : Eq B (f a) (f b) :=
+  Eq.rec[Prop] A a (fun (c : A) (e : Eq A a c) => Eq B (f a) (f c)) (Eq.refl B (f a)) b h
+theorem rewrite (A : Type) (P : A -> Prop) (a b : A) (h : Eq A a b) (p : P a) : P b :=
+  Eq.rec[Prop] A a (fun (c : A) (e : Eq A a c) => P c) p b h
+
+# ---- Natural numbers
+
+inductive Nat : Type
+| zero : Nat
+| succ : Nat -> Nat
+
+def one : Nat := Nat.succ Nat.zero
+def two : Nat := Nat.succ one
+def three : Nat := Nat.succ two
+def four : Nat := Nat.succ three
+def six : Nat := Nat.succ (Nat.succ four)
+
+def add (m n : Nat) : Nat :=
+  Nat.rec[Type] (fun (k : Nat) => Nat) m (fun (k : Nat) (sum : Nat) => Nat.succ sum) n
+def mul (m n : Nat) : Nat :=
+  Nat.rec[Type] (fun (k : Nat) => Nat) Nat.zero (fun (k : Nat) (product : Nat) => add product m) n
+def pred (n : Nat) : Nat :=
+  Nat.rec[Type] (fun (k : Nat) => Nat) Nat.zero (fun (k : Nat) (p : Nat) => k) n
+def Nat.double (n : Nat) : Nat := add n n
+
+theorem two_plus_two : Eq Nat (add two two) four := Eq.refl Nat four
+theorem two_times_three : Eq Nat (mul two three) six := Eq.refl Nat six
+theorem three_times_two : Eq Nat (mul three two) (Nat.double three) := Eq.refl Nat six
+theorem pred_of_succ (n : Nat) : Eq Nat (pred (Nat.succ n)) n := Eq.refl Nat n
+
+# These hold by computing, because `add` recurses on its second argument.
+theorem add_zero (n : Nat) : Eq Nat (add n Nat.zero) n := Eq.refl Nat n
+theorem add_succ (m n : Nat) : Eq Nat (add m (Nat.succ n)) (Nat.succ (add m n)) := Eq.refl Nat (Nat.succ (add m n))
+theorem add_one (n : Nat) : Eq Nat (add n one) (Nat.succ n) := Eq.refl Nat (Nat.succ n)
+
+# These need induction.
+theorem zero_add (n : Nat) : Eq Nat (add Nat.zero n) n :=
+  Nat.rec[Prop] (fun (k : Nat) => Eq Nat (add Nat.zero k) k) (Eq.refl Nat Nat.zero)
+    (fun (k : Nat) (ih : Eq Nat (add Nat.zero k) k) => congr Nat Nat Nat.succ (add Nat.zero k) k ih) n
+theorem succ_add (m n : Nat) : Eq Nat (add (Nat.succ m) n) (Nat.succ (add m n)) :=
+  Nat.rec[Prop] (fun (k : Nat) => Eq Nat (add (Nat.succ m) k) (Nat.succ (add m k))) (Eq.refl Nat (Nat.succ m))
+    (fun (k : Nat) (ih : Eq Nat (add (Nat.succ m) k) (Nat.succ (add m k))) =>
+      congr Nat Nat Nat.succ (add (Nat.succ m) k) (Nat.succ (add m k)) ih) n
+theorem add_comm (m n : Nat) : Eq Nat (add m n) (add n m) :=
+  Nat.rec[Prop] (fun (k : Nat) => Eq Nat (add m k) (add k m))
+    (symm Nat (add Nat.zero m) m (zero_add m))
+    (fun (k : Nat) (ih : Eq Nat (add m k) (add k m)) =>
+      trans Nat (Nat.succ (add m k)) (Nat.succ (add k m)) (add (Nat.succ k) m)
+        (congr Nat Nat Nat.succ (add m k) (add k m) ih)
+        (symm Nat (add (Nat.succ k) m) (Nat.succ (add k m)) (succ_add k m))) n
+theorem add_assoc (a b c : Nat) : Eq Nat (add (add a b) c) (add a (add b c)) :=
+  Nat.rec[Prop] (fun (k : Nat) => Eq Nat (add (add a b) k) (add a (add b k))) (Eq.refl Nat (add a b))
+    (fun (k : Nat) (ih : Eq Nat (add (add a b) k) (add a (add b k))) =>
+      congr Nat Nat Nat.succ (add (add a b) k) (add a (add b k)) ih) c
+
+# A recursor may compute a type. That is how different constructors are told apart.
+def IsZero (n : Nat) : Prop := Nat.rec[Type] (fun (k : Nat) => Prop) True (fun (k : Nat) (r : Prop) => False) n
+theorem zero_is_not_succ (n : Nat) (h : Eq Nat Nat.zero (Nat.succ n)) : False :=
+  Eq.rec[Prop] Nat Nat.zero (fun (k : Nat) (e : Eq Nat Nat.zero k) => IsZero k) True.intro (Nat.succ n) h
+theorem succ_injective (m n : Nat) (h : Eq Nat (Nat.succ m) (Nat.succ n)) : Eq Nat m n :=
+  congr Nat Nat pred (Nat.succ m) (Nat.succ n) h
+theorem one_is_not_two (h : Eq Nat one two) : False :=
+  zero_is_not_succ Nat.zero (succ_injective Nat.zero one h)
+
+# A recursor is a function like any other.
+theorem recursor_eta : Eq (Nat -> Nat) (fun (n : Nat) => add two n) (add two) := Eq.refl (Nat -> Nat) (add two)
+theorem recursor_unapplied : Eq (Nat -> Nat) pred (Nat.rec[Type] (fun (k : Nat) => Nat) Nat.zero (fun (k : Nat) (p : Nat) => k)) :=
+  Eq.refl (Nat -> Nat) pred
+theorem exists_half : Exists Nat (fun (n : Nat) => Eq Nat (add n n) four) :=
+  Exists.intro Nat (fun (n : Nat) => Eq Nat (add n n) four) two (Eq.refl Nat four)
+
+# ---- Booleans
+
+inductive Bool : Type
+| false : Bool
+| true : Bool
+
+def not (b : Bool) : Bool := Bool.rec[Type] (fun (x : Bool) => Bool) Bool.true Bool.false b
+def choose (A : Type) (b : Bool) (yes no : A) : A := Bool.rec[Type] (fun (x : Bool) => A) no yes b
+theorem not_not (b : Bool) : Eq Bool (not (not b)) b :=
+  Bool.rec[Prop] (fun (x : Bool) => Eq Bool (not (not x)) x) (Eq.refl Bool Bool.false) (Eq.refl Bool Bool.true) b
+theorem choose_true : Eq Nat (choose Nat Bool.true one two) one := Eq.refl Nat one
+theorem true_is_not_false (h : Eq Bool Bool.true Bool.false) : False :=
+  Eq.rec[Prop] Bool Bool.true (fun (b : Bool) (e : Eq Bool Bool.true b) => Bool.rec[Type] (fun (x : Bool) => Prop) False True b)
+    True.intro Bool.false h
+
+# ---- Lists
+
+inductive List (A : Type) : Type
+| nil : List A
+| cons : A -> List A -> List A
+
+def append (A : Type) (xs ys : List A) : List A :=
+  List.rec[Type] A (fun (l : List A) => List A) ys (fun (x : A) (rest : List A) (r : List A) => List.cons A x r) xs
+def length (A : Type) (xs : List A) : Nat :=
+  List.rec[Type] A (fun (l : List A) => Nat) Nat.zero (fun (x : A) (rest : List A) (r : Nat) => Nat.succ r) xs
+def map (A B : Type) (f : A -> B) (xs : List A) : List B :=
+  List.rec[Type] A (fun (l : List A) => List B) (List.nil B) (fun (x : A) (rest : List A) (r : List B) => List.cons B (f x) r) xs
+def one_two : List Nat := List.cons Nat one (List.cons Nat two (List.nil Nat))
+
+theorem append_example : Eq (List Nat) (append Nat one_two (List.cons Nat three (List.nil Nat)))
+    (List.cons Nat one (List.cons Nat two (List.cons Nat three (List.nil Nat)))) :=
+  Eq.refl (List Nat) (append Nat one_two (List.cons Nat three (List.nil Nat)))
+theorem map_example : Eq (List Nat) (map Nat Nat Nat.succ one_two) (List.cons Nat two (List.cons Nat three (List.nil Nat))) :=
+  Eq.refl (List Nat) (map Nat Nat Nat.succ one_two)
+theorem nil_append (A : Type) (xs : List A) : Eq (List A) (append A (List.nil A) xs) xs := Eq.refl (List A) xs
+theorem append_nil (A : Type) (xs : List A) : Eq (List A) (append A xs (List.nil A)) xs :=
+  List.rec[Prop] A (fun (l : List A) => Eq (List A) (append A l (List.nil A)) l) (Eq.refl (List A) (List.nil A))
+    (fun (x : A) (rest : List A) (ih : Eq (List A) (append A rest (List.nil A)) rest) =>
+      congr (List A) (List A) (List.cons A x) (append A rest (List.nil A)) rest ih) xs
+theorem length_append (A : Type) (xs ys : List A) : Eq Nat (length A (append A xs ys)) (add (length A ys) (length A xs)) :=
+  List.rec[Prop] A (fun (l : List A) => Eq Nat (length A (append A l ys)) (add (length A ys) (length A l)))
+    (Eq.refl Nat (length A ys))
+    (fun (x : A) (rest : List A) (ih : Eq Nat (length A (append A rest ys)) (add (length A ys) (length A rest))) =>
+      congr Nat Nat Nat.succ (length A (append A rest ys)) (add (length A ys) (length A rest)) ih) xs
+
+# ---- Types with indices
+
+inductive Vec (A : Type) : Nat -> Type
+| nil : Vec A Nat.zero
+| cons (n : Nat) (x : A) (xs : Vec A n) : Vec A (Nat.succ n)
+
+def to_list (A : Type) (n : Nat) (v : Vec A n) : List A :=
+  Vec.rec[Type] A (fun (k : Nat) (w : Vec A k) => List A) (List.nil A)
+    (fun (k : Nat) (x : A) (xs : Vec A k) (r : List A) => List.cons A x r) n v
+def join (A : Type) (m n : Nat) (v : Vec A m) (w : Vec A n) : Vec A (add n m) :=
+  Vec.rec[Type] A (fun (k : Nat) (u : Vec A k) => Vec A (add n k)) w
+    (fun (k : Nat) (x : A) (xs : Vec A k) (r : Vec A (add n k)) => Vec.cons A (add n k) x r) m v
+def a_vec : Vec Nat two := Vec.cons Nat one one (Vec.cons Nat Nat.zero two (Vec.nil Nat))
+def index_computes : Vec Nat (add one one) := a_vec
+theorem to_list_example : Eq (List Nat) (to_list Nat two a_vec) one_two := Eq.refl (List Nat) one_two
+theorem join_example : Eq (List Nat) (to_list Nat four (join Nat two two a_vec a_vec)) (append Nat one_two one_two) :=
+  Eq.refl (List Nat) (append Nat one_two one_two)
+theorem to_list_length (A : Type) (n : Nat) (v : Vec A n) : Eq Nat (length A (to_list A n v)) n :=
+  Vec.rec[Prop] A (fun (k : Nat) (w : Vec A k) => Eq Nat (length A (to_list A k w)) k) (Eq.refl Nat Nat.zero)
+    (fun (k : Nat) (x : A) (xs : Vec A k) (ih : Eq Nat (length A (to_list A k xs)) k) =>
+      congr Nat Nat Nat.succ (length A (to_list A k xs)) k ih) n v
+
+inductive Le (n : Nat) : Nat -> Prop
+| refl : Le n n
+| step (m : Nat) (h : Le n m) : Le n (Nat.succ m)
+
+theorem two_le_four : Le two four := Le.step two three (Le.step two two (Le.refl two))
+theorem le_trans (a b c : Nat) (h1 : Le a b) (h2 : Le b c) : Le a c :=
+  Le.rec[Prop] b (fun (k : Nat) (h : Le b k) => Le a k) h1 (fun (m : Nat) (h : Le b m) (ih : Le a m) => Le.step a m ih) c h2
+theorem zero_le (n : Nat) : Le Nat.zero n :=
+  Nat.rec[Prop] (fun (k : Nat) => Le Nat.zero k) (Le.refl Nat.zero) (fun (k : Nat) (ih : Le Nat.zero k) => Le.step Nat.zero k ih) n
+
+inductive Even : Nat -> Prop
+| zero : Even Nat.zero
+| step (n : Nat) (h : Even n) : Even (Nat.succ (Nat.succ n))
+
+def Alternates (n : Nat) : Prop := Nat.rec[Type] (fun (k : Nat) => Prop) True (fun (k : Nat) (r : Prop) => Not r) n
+theorem four_is_even : Even four := Even.step two (Even.step Nat.zero Even.zero)
+theorem even_alternates (n : Nat) (h : Even n) : Alternates n :=
+  Even.rec[Prop] (fun (k : Nat) (e : Even k) => Alternates k) True.intro
+    (fun (k : Nat) (e : Even k) (ih : Alternates k) => fun (no : Not (Alternates k)) => no ih) n h
+theorem one_is_not_even (h : Even one) : False := even_alternates one h True.intro
+
+# The index may depend on the parameters and on the constructor's arguments.
+inductive Image (A B : Type) (f : A -> B) : B -> Type
+| of (a : A) : Image A B f (f a)
+
+def source (A B : Type) (f : A -> B) (b : B) (i : Image A B f b) : A :=
+  Image.rec[Type] A B f (fun (y : B) (x : Image A B f y) => A) (fun (a : A) => a) b i
+theorem source_example : Eq Nat (source Nat Nat Nat.succ three (Image.of Nat Nat Nat.succ two)) two := Eq.refl Nat two
+
+# ---- Arguments that are functions
+
+inductive Tree : Type
+| leaf : Nat -> Tree
+| node : (Nat -> Tree) -> Tree
+
+def leftmost (t : Tree) : Nat :=
+  Tree.rec[Type] (fun (x : Tree) => Nat) (fun (n : Nat) => n) (fun (f : Nat -> Tree) (r : Nat -> Nat) => r Nat.zero) t
+def at_three (t : Tree) : Nat :=
+  Tree.rec[Type] (fun (x : Tree) => Nat) (fun (n : Nat) => n) (fun (f : Nat -> Tree) (r : Nat -> Nat) => r three) t
+def a_tree : Tree := Tree.node (fun (n : Nat) => Tree.node (fun (m : Nat) => Tree.leaf (add n m)))
+theorem leftmost_example : Eq Nat (leftmost a_tree) Nat.zero := Eq.refl Nat Nat.zero
+theorem at_three_example : Eq Nat (at_three a_tree) six := Eq.refl Nat six
+
+inductive W (A : Type) (B : A -> Type) : Type
+| sup (a : A) (f : B a -> W A B) : W A B
+
+def root (A : Type) (B : A -> Type) (w : W A B) : A :=
+  W.rec[Type] A B (fun (x : W A B) => A) (fun (a : A) (f : B a -> W A B) (r : B a -> A) => a) w
+
+inductive Acc (A : Type) (R : A -> A -> Prop) : A -> Prop
+| intro (x : A) (h : (y : A) -> R y x -> Acc A R y) : Acc A R x
+
+theorem acc_inv (A : Type) (R : A -> A -> Prop) (x : A) (h : Acc A R x) : (y : A) -> R y x -> Acc A R y :=
+  Acc.rec[Prop] A R (fun (z : A) (a : Acc A R z) => (y : A) -> R y z -> Acc A R y)
+    (fun (z : A) (k : (y : A) -> R y z -> Acc A R y) (ih : (y : A) -> (r : R y z) -> (w : A) -> R w y -> Acc A R w) => k) x h
+theorem acc_induction (A : Type) (R : A -> A -> Prop) (P : A -> Prop)
+    (step : (x : A) -> ((y : A) -> R y x -> P y) -> P x) (x : A) (h : Acc A R x) : P x :=
+  Acc.rec[Prop] A R (fun (z : A) (a : Acc A R z) => P z)
+    (fun (z : A) (k : (y : A) -> R y z -> Acc A R y) (ih : (y : A) -> R y z -> P y) => step z ih) x h
+
+# ---- Universes
+
+inductive Empty : Type
+inductive Unit : Type
+| star : Unit
+
+def from_empty (A : Type) (e : Empty) : A := Empty.rec[Type] (fun (x : Empty) => A) e
+
+# A type that holds types is one universe up, and so is a recursor that computes a type from it.
+inductive Code : Type 1
+| of : Type -> Code
+| arrow : Code -> Code -> Code
+
+def decode (c : Code) : Type :=
+  Code.rec[Type 1] (fun (x : Code) => Type) (fun (A : Type) => A) (fun (a b : Code) (A B : Type) => A -> B) c
+def decoded : decode (Code.arrow (Code.of Nat) (Code.of Bool)) := fun (n : Nat) => Bool.true
+
+inductive Box (A : Type 1) : Type 1
+| mk : A -> Box A
+
+def unbox (A : Type 1) (b : Box A) : A := Box.rec[Type 1] A (fun (x : Box A) => A) (fun (a : A) => a) b
+def boxed_type : Box Type := Box.mk Type Nat
+def unboxed_value : unbox Type boxed_type := two
+
+inductive Sigma (A : Type) (B : A -> Type) : Type
+| pair (a : A) (b : B a) : Sigma A B
+
+def first (A : Type) (B : A -> Type) (p : Sigma A B) : A :=
+  Sigma.rec[Type] A B (fun (x : Sigma A B) => A) (fun (a : A) (b : B a) => a) p
+def second (A : Type) (B : A -> Type) (p : Sigma A B) : B (first A B p) :=
+  Sigma.rec[Type] A B (fun (x : Sigma A B) => B (first A B x)) (fun (a : A) (b : B a) => b) p
+def sized : Sigma Nat (Vec Nat) := Sigma.pair Nat (Vec Nat) two a_vec
+theorem second_example : Eq (Vec Nat two) (second Nat (Vec Nat) sized) a_vec := Eq.refl (Vec Nat two) a_vec
+
+# `Prop` is itself in `Type`, so a type in `Type` may hold propositions, though not types.
+inductive Claim : Type
+| of : Prop -> Claim
+| about : Nat -> (Nat -> Prop) -> Claim
+
+def holds (c : Claim) : Prop :=
+  Claim.rec[Type] (fun (x : Claim) => Prop) (fun (P : Prop) => P) (fun (n : Nat) (P : Nat -> Prop) => P n) c
+theorem a_claim : holds (Claim.about two (fun (n : Nat) => Le n four)) := two_le_four
+
+# A proposition may hold something from any universe, because only proofs can be made from its proofs.
+inductive Inhabited : Prop
+| by (A : Type) (a : A) : Inhabited
+inductive Some (P : Type -> Prop) : Prop
+| intro (A : Type) (h : P A) : Some P
+
+theorem inhabited : Inhabited := Inhabited.by Nat Nat.zero
+theorem some_elim (P : Type -> Prop) (C : Prop) (h : Some P) (k : (A : Type) -> P A -> C) : C :=
+  Some.rec[Prop] P (fun (x : Some P) => C) k h
+
+# An argument's type may compute, as long as it reads as not using the type being declared.
+inductive Wrapped : Type
+| mk : (let T : Type := Nat in T -> T) -> Wrapped
+def wrapped : Wrapped := Wrapped.mk Nat.succ
+
+# ---- Proofs are all equal, and data isn't
+
+inductive Same (A : Prop) (a : A) : A -> Prop
+| refl : Same A a a
+
+theorem proofs_are_equal (A B : Prop) (h1 h2 : Or A B) : Same (Or A B) h1 h2 := Same.refl (Or A B) h1
+theorem constructors_are_equal (A : Prop) (a : A) : Same (Or A A) (Or.inl A A a) (Or.inr A A a) := Same.refl (Or A A) (Or.inl A A a)
+theorem theorems_are_equal (A B : Prop) (h : And A B) (a : A) : Same A a (and_left A B h) := Same.refl A a
+theorem recursors_are_equal (A B : Prop) (h : And A B) (a : A) :
+    Same A a (And.rec[Prop] A B (fun (x : And A B) => A) (fun (a' : A) (b : B) => a') h) := Same.refl A a
+theorem inductions_are_equal (P : Nat -> Prop) (z : P Nat.zero) (s : (k : Nat) -> P k -> P (Nat.succ k)) (n : Nat) (p : P n) :
+    Same (P n) p (Nat.rec[Prop] P z s n) := Same.refl (P n) p
+theorem unfinished_recursors_are_equal (A B : Prop) (f g : And A B -> A) :
+    Same (And A B -> A) f (And.rec[Prop] A B (fun (x : And A B) => A) (fun (a : A) (b : B) => a)) := Same.refl (And A B -> A) g
+
+# A proof inside data doesn't tell two values apart.
+inductive Sub (A : Type) (P : A -> Prop) : Type
+| mk (a : A) (h : P a) : Sub A P
+
+def value (A : Type) (P : A -> Prop) (s : Sub A P) : A :=
+  Sub.rec[Type] A P (fun (x : Sub A P) => A) (fun (a : A) (h : P a) => a) s
+theorem property (A : Type) (P : A -> Prop) (s : Sub A P) : P (value A P s) :=
+  Sub.rec[Prop] A P (fun (x : Sub A P) => P (value A P x)) (fun (a : A) (h : P a) => h) s
+theorem sub_equal (A : Type) (P : A -> Prop) (a : A) (h1 h2 : P a) : Eq (Sub A P) (Sub.mk A P a h1) (Sub.mk A P a h2) :=
+  Eq.refl (Sub A P) (Sub.mk A P a h1)
+def small : Sub Nat (fun (n : Nat) => Le n four) := Sub.mk Nat (fun (n : Nat) => Le n four) two two_le_four
+theorem small_value : Eq Nat (value Nat (fun (n : Nat) => Le n four) small) two := Eq.refl Nat two

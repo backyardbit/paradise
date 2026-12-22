@@ -41,7 +41,7 @@ for f in sorted(glob.glob(os.path.join(ROOT, "tests", "reject_*.para"))):
     rejects(f, COMPILER)
 
 sources = [os.path.join(ROOT, "compiler", n + ".para") for n in ("lexer", "ast", "parser", "types", "checker", "main")]
-kernel = [os.path.join(ROOT, "kernel", n + ".para") for n in ("term", "eval", "show", "check", "syntax", "main")]
+kernel = [os.path.join(ROOT, "kernel", n + ".para") for n in ("term", "eval", "show", "check", "inductive", "syntax", "main")]
 programs = [("the compiler's own source", sources), ("the proof checker's own source", kernel),
             # The prover will call the proof checker from inside the compiler, so their names must not clash.
             ("the compiler and the proof checker together", sources[:-1] + kernel[:-2])]
@@ -76,6 +76,23 @@ for program, label in [(KERNEL, ""), (SANITIZED, ", with sanitizers")]:
         code, out = check(f, program=program)
         # Only this exact outcome counts. A crash, a timeout or anything else is a failure.
         report(code == 0 and out.startswith("proofs ok: "), os.path.relpath(f, ROOT) + label, out[:3000])
+
+# The second proof checker, tests/oracle.py, must reject the same lines and accept the same files.
+# The files named `deep` take it too long.
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import oracle
+for f in sorted(glob.glob(os.path.join(ROOT, "tests", "*.proof"))):
+    if "deep" in f:
+        continue
+    text = open(f).read()
+    try:
+        rejected, _ = oracle.check_text(text)
+        got = sorted({text.count("\n", 0, pos) + 1 for pos, _ in rejected})
+        want = [i for i, line in enumerate(text.split("\n"), 1) if "  #! " in line]
+        detail = f"  it rejects lines {got}\n  and these should be rejected: {want}"
+    except Exception as e:
+        got, want, detail = None, [], f"  it broke: {e!r}"
+    report(got == want, "the second proof checker on " + os.path.relpath(f, ROOT), detail)
 
 # Damaged proofs, on which the proof checker must agree with the second checker in tests/oracle.py.
 # This is a short run. `python3 tests/fuzz.py --count 100000 --seed N FILE...` is a long one.

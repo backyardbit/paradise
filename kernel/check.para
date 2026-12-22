@@ -11,6 +11,14 @@ class Kernel:
             self.failed = True
             self.why = msg.copy()
 
+# The number that stands for a name. Equal names get equal numbers.
+def intern(mut k: Kernel, s: list[u8]) -> int:
+    for i in range(len(k.names)):
+        if k.names[i] == s:
+            return i
+    k.names.append(s.copy())
+    return len(k.names) - 1
+
 # The variables in scope: their values, which are themselves unless `let` defined them, and their types.
 class Ctx:
     env: Env
@@ -58,6 +66,27 @@ def infer(mut k: Kernel, c: Ctx, t: Term) -> Value:
                 k.fail("a name refers to nothing")
                 return Value.Bad
             return k.decls[id].type_value
+        case Rec(ind, level):
+            if not 0 <= ind < len(k.decls) or k.decls[ind].kind != D_IND or k.decls[ind].ctors < 0:
+                k.fail("a type's recursor can't be used before the type has been declared")
+                return Value.Bad
+            if not 0 <= level <= MAX_LEVEL:
+                k.fail("this universe level is too large")
+                return Value.Bad
+            # A proof says nothing about how it was made, so only another proof may depend on that.
+            # A proposition without constructors has no proofs to take apart, so anything follows.
+            if k.decls[ind].level == 0 and level != 0 and k.decls[ind].ctors > 0:
+                m: list[u8] = []
+                put(m, "`")
+                put_name(m, k.names, k.decls[ind].name)
+                put(m, "` is a proposition, so `")
+                put_name(m, k.names, k.decls[ind].name)
+                put(m, ".rec` can only compute into `Prop`, not `")
+                put_sort(m, level)
+                put(m, "`")
+                k.fail(m)
+                return Value.Bad
+            return eval(k.decls, Env.Empty, rec_type(k.decls, ind, level))
         case Pi(name, domain, body):
             from_level = infer_sort(k, c, domain)
             if k.failed:
@@ -174,4 +203,4 @@ def add_definition(mut k: Kernel, name: int, type: Term, value: Term, theorem: b
     v = Value.Rigid(Head.Const(len(k.decls)), [])
     if level != 0:
         v = eval(k.decls, Env.Empty, value)
-    k.decls.append(Decl(name, type, tv, v, level == 0))
+    k.decls.append(Decl(name, D_DEF, type, tv, v, level == 0, 0, 0, 0, 0, 0, 0, Term.Sort(0), Term.Sort(0)))

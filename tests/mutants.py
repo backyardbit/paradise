@@ -11,7 +11,7 @@ import glob, os, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STAGE0 = os.path.join(ROOT, "stage0", "target", "release", "stage0")
-FILES = ["term", "eval", "show", "check", "syntax", "main"]
+FILES = ["term", "eval", "show", "check", "inductive", "syntax", "main"]
 
 # File, the text to replace, and what to put there. The text must occur exactly once.
 BUGS = [
@@ -42,6 +42,39 @@ BUGS = [
     # Names
     ("syntax", "            return Term.Var(len(p.scope) - 1 - i)", "            return Term.Var(i)"),
     ("syntax", "        p.scope.append(-1)\n", ""),
+    # Strict positivity
+    ("inductive", "            if occurs(domain, ind, ind):\n                return SHAPE_NEGATIVE\n            return positive(body", "            return positive(body"),
+    ("inductive", "            if why == SHAPE_OTHER:\n                return SHAPE_NEGATIVE\n            return why", "            return SHAPE_OK"),
+    ("inductive", "                if occurs(domain, ind, ind):\n                    why = positive(", "                if False:\n                    why = positive("),
+    ("inductive", "            return positive(body, ind, params, indices, size + 1)", "            return positive(body, ind, params, indices, size)"),
+    # The shape of constructors
+    ("inductive", "        if occurs(args[i], ind, ind):\n            return SHAPE_INDEX", "        if False:\n            return SHAPE_INDEX"),
+    ("inductive", "                if index != size - 1 - i:\n                    return SHAPE_PARAMS", "                if False:\n                    return SHAPE_PARAMS"),
+    ("inductive", "            case _:\n                return SHAPE_PARAMS", "            case _:\n                pass"),
+    ("inductive", "            if id != ind or len(args) != params + indices:", "            if len(args) != params + indices:"),
+    ("inductive", "            if id != ind or len(args) != params + indices:", "            if id != ind:"),
+    ("inductive", "    if shape != SHAPE_OK:\n        shape_error(k, ind, shape)\n        return\n", ""),
+    ("inductive", "    if occurs(type, ind + 1, len(k.decls)):", "    if False:"),
+    ("inductive", "    if level < 0:\n        k.fail(\"an inductive type must be declared", "    if False:\n        k.fail(\"an inductive type must be declared"),
+    # Universes of inductive types
+    ("inductive", "                if d.level != 0 and level > d.level:", "                if False:"),
+    ("inductive", "                if d.level != 0 and level > d.level:", "                if d.level != 0 and level > d.level + 1:"),
+    ("inductive", "                if d.level != 0 and level > d.level:", "                if d.level > 1 and level > d.level:"),
+    # Recursors
+    ("check", "            if k.decls[ind].level == 0 and level != 0 and k.decls[ind].ctors > 0:", "            if False:"),
+    ("check", "            if k.decls[ind].level == 0 and level != 0 and k.decls[ind].ctors > 0:", "            if k.decls[ind].level == 0 and level != 0 and k.decls[ind].ctors > 1:"),
+    ("check", "            if k.decls[ind].level == 0 and level != 0 and k.decls[ind].ctors > 0:", "            if k.decls[ind].level == 0 and level > 1 and k.decls[ind].ctors > 0:"),
+    ("check", "            if not 0 <= ind < len(k.decls) or k.decls[ind].kind != D_IND or k.decls[ind].ctors < 0:", "            if not 0 <= ind < len(k.decls) or k.decls[ind].kind != D_IND:"),
+    ("eval", "            if l == -1:\n                return Term.Sort(level)", "            if l == -1:\n                return Term.Sort(0)"),
+    ("eval", "                            env = Env.Bind(args[cases + which], env)", "                            env = Env.Bind(args[cases], env)"),
+    ("eval", "                    which = id - ind - 1\n", "                    which = 0\n"),
+    ("inductive", "        rule = Term.App(rule, Term.Var(fields - 1 - j))", "        rule = Term.App(rule, Term.Var(j))"),
+    ("inductive", "            rule = Term.App(rule, under(ds, size, types[j], xs[j], to, counts[j], d.params, True))", "            rule = Term.App(rule, Term.Var(fields - 1 - j))"),
+    # Which inductive things are proofs
+    ("eval", "                    # A recursor's results are in the sort it computes into.\n                    return level == 0", "                    return True"),
+    ("eval", "                    # A recursor's results are in the sort it computes into.\n                    return level == 0", "                    return False"),
+    ("inductive", "Value.Rigid(Head.Const(id), []), d.level == 0, ind, d.params, 0, 0, 0, fields, rule, Term.Sort(0)))", "Value.Rigid(Head.Const(id), []), True, ind, d.params, 0, 0, 0, fields, rule, Term.Sort(0)))"),
+    ("inductive", "Value.Rigid(Head.Const(id), []), d.level == 0, ind, d.params, 0, 0, 0, fields, rule, Term.Sort(0)))", "Value.Rigid(Head.Const(id), []), False, ind, d.params, 0, 0, 0, fields, rule, Term.Sort(0)))"),
 ]
 
 
@@ -61,10 +94,13 @@ def suite(kernel):
             wrong.append(os.path.basename(f))
     for f in sorted(glob.glob(os.path.join(ROOT, "tests", "reject_*.proof"))):
         r = subprocess.run([kernel, "check", f], capture_output=True, text=True, timeout=120)
-        want = {i for i, line in enumerate(open(f), 1) if "  #! " in line}
-        got = {int(m[1]) for m in re.finditer(r"^  --> .*:(\d+):\d+$", r.stdout, re.M)}
-        if want != got:
-            wrong.append(f"{os.path.basename(f)} (lines {sorted(want ^ got)[:5]})")
+        want = {i: line.split("  #! ", 1)[1].strip() for i, line in enumerate(open(f), 1) if "  #! " in line}
+        got = {}
+        for m in re.finditer(r"^error: (.*)\n  --> .*:(\d+):\d+$", r.stdout, re.M):
+            got.setdefault(int(m[2]), []).append(m[1])
+        off = sorted(n for n in set(want) | set(got) if n not in want or not any(want[n] in g for g in got.get(n, [])))
+        if off:
+            wrong.append(f"{os.path.basename(f)} (lines {off[:5]})")
     return wrong
 
 

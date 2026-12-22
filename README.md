@@ -30,7 +30,8 @@ def binary_search(xs: list[int], target: int) -> int:
 | Part | State |
 |---|---|
 | Lexer, parser and type checker, in Paradise | Working |
-| Proof checker, prover and verifier | Not started |
+| Proof checker, in Paradise | Working, and itself unproved: see [docs/proof-checker.md](docs/proof-checker.md) |
+| Prover and verifier | Not started, so contracts aren't proved yet |
 | ARM64 backend | Not started; `stage0` emits C for now |
 
 `stage0` is a small bootstrap compiler in Rust. It ignores contracts and never frees memory, and it will be deleted once Paradise can compile itself.

@@ -15,18 +15,34 @@ enum Value:
 
 enum Head:
     Var(level: int, name: int, type: Value)  # counted from the outermost binder, which is 0
-    Const(id: int)                           # a proof, which is never unfolded
+    Const(id: int)                           # an inductive type, a constructor, or a proof, which is never unfolded
+    Rec(ind: int, level: int)                # a recursor that is waiting for a constructor
 
 enum Env:
     Empty
     Bind(value: Value, rest: Env)
 
+D_DEF = 0
+D_IND = 1                            # an inductive type
+D_CTOR = 2                           # a constructor
+
 class Decl:
     name: int
+    kind: int
     type: Term
     type_value: Value
     value: Value                     # what the name evaluates to
     proof: bool                      # whether its type is a proposition
+    ind: int                         # constructor: its inductive type. Inductive type: itself
+    params: int                      # how many parameters the inductive type has
+    indices: int                     # inductive type: how many indices
+    level: int                       # inductive type: the level of the sort it is in
+    ctors: int                       # inductive type: how many constructors, which are the declarations
+                                     # right after it. -1 until they have all been checked
+    fields: int                      # constructor: how many arguments after the parameters
+    rule: Term                       # constructor: what the recursor computes to on it. `make_rule` says more
+    rec: Term                        # inductive type: its recursor's type, with `Sort(-1)` where the sort
+                                     # that the recursor computes into goes
 
 def lookup(env: Env, index: int) -> Value:
     e = env
@@ -56,6 +72,8 @@ def eval(ds: list[Decl], env: Env, t: Term) -> Value:
             if 0 <= id < len(ds):
                 return ds[id].value
             return Value.Bad
+        case Rec(ind, level):
+            return Value.Rigid(Head.Rec(ind, level), [])
         case Pi(name, domain, body):
             return Value.Pi(name, env, domain, body)
         case Lam(name, domain, body):
@@ -73,12 +91,82 @@ def apply(ds: list[Decl], f: Value, a: Value) -> Value:
         case Rigid(head, args):
             more = args.copy()
             more.append(a)
-            return Value.Rigid(head, more)
+            match head:
+                case Rec(ind, level):
+                    return reduce(ds, ind, level, more)
+                case _:
+                    return Value.Rigid(head, more)
         case _:
             return Value.Bad
 
-# The type of a variable or constant.
+# The recursor of `ind` applied to `args`: its parameters, the motive, a case for each constructor, the
+# indices, and then the value to take apart. Once that value is a constructor applied to its fields,
+# the result is that constructor's case, applied to the fields and to the results for the fields that
+# are themselves of the inductive type.
+def reduce(ds: list[Decl], ind: int, level: int, args: list[Value]) -> Value:
+    diverges
+    if not 0 <= ind < len(ds):
+        return Value.Bad
+    d = ds[ind]
+    if d.kind != D_IND or d.ctors < 0:
+        return Value.Bad
+    cases = d.params + 1
+    major = cases + d.ctors + d.indices
+    if len(args) != major + 1:
+        return Value.Rigid(Head.Rec(ind, level), args.copy())
+    match args[major]:
+        case Rigid(head, fields):
+            match head:
+                case Const(id):
+                    which = id - ind - 1
+                    if 0 <= which < d.ctors and id < len(ds):
+                        c = ds[id]
+                        if c.kind == D_CTOR and c.ind == ind and len(fields) == d.params + c.fields:
+                            # The rule's variables are the parameters, the recursor with everything up to
+                            # its cases, this constructor's case, and the fields.
+                            env = Env.Empty
+                            for i in range(d.params):
+                                env = Env.Bind(args[i], env)
+                            env = Env.Bind(Value.Rigid(Head.Rec(ind, level), args[:cases + d.ctors]), env)
+                            env = Env.Bind(args[cases + which], env)
+                            for i in range(d.params, len(fields)):
+                                env = Env.Bind(fields[i], env)
+                            return eval(ds, env, c.rule)
+                case _:
+                    pass
+        case _:
+            pass
+    return Value.Rigid(Head.Rec(ind, level), args.copy())
+
+# `t` with `Sort(level)` in place of the placeholder `Sort(-1)`.
+def with_level(t: Term, level: int) -> Term:
+    diverges
+    match t:
+        case Sort(l):
+            if l == -1:
+                return Term.Sort(level)
+            return t
+        case Pi(name, domain, body):
+            return Term.Pi(name, with_level(domain, level), with_level(body, level))
+        case Lam(name, domain, body):
+            return Term.Lam(name, with_level(domain, level), with_level(body, level))
+        case App(fn, arg):
+            return Term.App(with_level(fn, level), with_level(arg, level))
+        case Let(name, type, value, body):
+            return Term.Let(name, with_level(type, level), with_level(value, level), with_level(body, level))
+        case _:
+            return t
+
+# The type of the recursor of `ind` that computes into `Sort(level)`.
+def rec_type(ds: list[Decl], ind: int, level: int) -> Term:
+    diverges
+    if not 0 <= ind < len(ds) or ds[ind].kind != D_IND or ds[ind].ctors < 0:
+        return Term.Const(-1)
+    return with_level(ds[ind].rec, level)
+
+# The type of a variable, constant or recursor.
 def head_type(ds: list[Decl], head: Head) -> Value:
+    diverges
     match head:
         case Var(_, _, type):
             return type
@@ -86,6 +174,8 @@ def head_type(ds: list[Decl], head: Head) -> Value:
             if 0 <= id < len(ds):
                 return ds[id].type_value
             return Value.Bad
+        case Rec(ind, level):
+            return eval(ds, Env.Empty, rec_type(ds, ind, level))
 
 # The type of `head` applied to `args`.
 def rigid_type(ds: list[Decl], head: Head, args: list[Value]) -> Value:
@@ -131,6 +221,9 @@ def is_proof(ds: list[Decl], size: int, v: Value) -> bool:
                     return is_prop(ds, size, type)
                 case Const(id):
                     return 0 <= id < len(ds) and ds[id].proof
+                case Rec(_, level):
+                    # A recursor's results are in the sort it computes into.
+                    return level == 0
         case _:
             return False
 
@@ -146,6 +239,12 @@ def same_head(a: Head, b: Head) -> bool:
             match b:
                 case Const(other):
                     return id == other
+                case _:
+                    return False
+        case Rec(ind, level):
+            match b:
+                case Rec(ind2, level2):
+                    return ind == ind2 and level == level2
                 case _:
                     return False
 
@@ -234,6 +333,8 @@ def quote(ds: list[Decl], size: int, v: Value) -> Term:
                     t = Term.Var(size - 1 - level)
                 case Const(id):
                     t = Term.Const(id)
+                case Rec(ind, level):
+                    t = Term.Rec(ind, level)
             for a in args:
                 t = Term.App(t, quote(ds, size, a))
             return t

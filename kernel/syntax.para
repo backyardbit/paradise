@@ -2,9 +2,12 @@
 #
 #     def NAME BINDERS : TERM := TERM
 #     theorem NAME BINDERS : TERM := TERM
+#     inductive NAME BINDERS : TERM
+#     | NAME BINDERS : TERM                 for each constructor, which is then called TYPE.NAME
 #
 # A term is a name, `Prop`, `Type`, `Type 1`, an application `f a b`, a function `fun (x : A) => t`,
-# a function type `(x : A) -> B` or `A -> B`, or `let x : A := v in t`. Comments start with `#`.
+# a function type `(x : A) -> B` or `A -> B`, `let x : A := v in t`, or a recursor `NAME.rec[SORT]`.
+# Comments start with `#`.
 
 P_END = 0
 P_NAME = 1
@@ -58,7 +61,7 @@ def proof_tokens(text: list[u8], mut toks: list[ProofToken]):
         elif text_at(text, pos, ":=") or text_at(text, pos, "->") or text_at(text, pos, "=>"):
             pos += 2
             toks.append(ProofToken(P_SYMBOL, start, pos))
-        elif ch == "(" or ch == ")" or ch == ":":
+        elif ch == "(" or ch == ")" or ch == ":" or ch == "[" or ch == "]" or ch == "|":
             pos += 1
             toks.append(ProofToken(P_SYMBOL, start, pos))
         else:
@@ -96,7 +99,13 @@ class ProofParser:
         return self.sees(0, s)
 
     def at_declaration(self) -> bool:
-        return self.kind() == P_END or self.is_at("def") or self.is_at("theorem")
+        return self.kind() == P_END or self.is_at("def") or self.is_at("theorem") or self.is_at("inductive")
+
+    # Moves on to the next declaration.
+    def skip(mut self):
+        while not self.at_declaration():
+            decreases len(self.toks) - self.at
+            self.next()
 
     # Records the first error, and moves on to the next declaration so that everything winds down.
     def fail(mut self, pos: int, msg: list[u8]):
@@ -106,9 +115,7 @@ class ProofParser:
             if self.kind() == P_BAD:
                 self.err = self.pos()
                 self.msg = "unexpected character".copy()
-        while not self.at_declaration():
-            decreases len(self.toks) - self.at
-            self.next()
+        self.skip()
 
     def eat(mut self, s: str) -> bool:
         if self.is_at(s):
@@ -124,7 +131,7 @@ class ProofParser:
     def name_ahead(self, ahead: int) -> bool:
         if self.at + ahead >= len(self.toks) or self.toks[self.at + ahead].kind != P_NAME:
             return False
-        for w in ["def", "theorem", "fun", "let", "in", "Prop", "Type"]:
+        for w in ["def", "theorem", "inductive", "fun", "let", "in", "Prop", "Type"]:
             if self.sees(ahead, w):
                 return False
         return True
@@ -148,15 +155,7 @@ class ProofParser:
             return 0
         return self.toks[self.at - 1].end
 
-# The number that stands for a name. Equal names get equal numbers.
-def intern(mut k: Kernel, s: list[u8]) -> int:
-    for i in range(len(k.names)):
-        if k.names[i] == s:
-            return i
-    k.names.append(s.copy())
-    return len(k.names) - 1
-
-# A new name, for a binder or a declaration.
+# A new name, for `let`.
 def new_name(mut p: ProofParser, mut k: Kernel) -> int:
     if not p.at_name():
         p.fail(p.gap(), "expected a name")
@@ -172,7 +171,43 @@ def find_decl(k: Kernel, id: int) -> int:
             return i
     return -1
 
-# A name in a term: the nearest binder with that name, or else a declaration.
+# Whether `s` ends in `.rec`, as the names of recursors do.
+def recursor_name(s: list[u8]) -> bool:
+    return len(s) > 4 and text_at(s, len(s) - 4, ".rec")
+
+# A name for a declaration, which is `prefix` and then the name that is here. Nothing else may have it.
+def declared_name(mut p: ProofParser, mut k: Kernel, prefix: list[u8]) -> int:
+    if not p.at_name():
+        p.fail(p.gap(), "expected a name")
+        return 0
+    t = p.toks[p.at]
+    full = prefix.copy()
+    put(full, p.text[t.pos:t.end])
+    id = intern(k, full)
+    if recursor_name(full):
+        p.fail(t.pos, "names that end in `.rec` are for recursors")
+    elif find_decl(k, id) >= 0:
+        m = "`".copy()
+        put(m, full)
+        put(m, "` is already defined")
+        p.fail(t.pos, m)
+    else:
+        p.next()
+    return id
+
+# The sort in `Prop`, `Type` or `Type 1`, which must be here.
+def sort_level(mut p: ProofParser) -> int:
+    if p.eat("Prop"):
+        return 0
+    if p.eat("Type"):
+        level = 0
+        if p.kind() == P_NUMBER:
+            level = level_number(p)
+        return level + 1
+    p.fail(p.gap(), "expected `Prop` or `Type`")
+    return 0
+
+# A name in a term: the nearest binder with that name, or else a declaration or a recursor.
 def reference(mut p: ProofParser, mut k: Kernel) -> Term:
     t = p.toks[p.at]
     id = intern(k, p.text[t.pos:t.end])
@@ -183,6 +218,17 @@ def reference(mut p: ProofParser, mut k: Kernel) -> Term:
     d = find_decl(k, id)
     if d >= 0:
         return Term.Const(d)
+    if recursor_name(k.names[id]):
+        of = intern(k, p.text[t.pos:t.end - 4])
+        ind = find_decl(k, of)
+        if ind >= 0 and k.decls[ind].kind == D_IND:
+            p.expect("[", "expected the sort that the recursor computes into, as in `Nat.rec[Type]`")
+            level = 0
+            if p.err < 0:
+                level = sort_level(p)
+            if p.err < 0:
+                p.expect("]", "expected `]`")
+            return Term.Rec(ind, level)
     m = "there is no `".copy()
     put(m, p.text[t.pos:t.end])
     put(m, "`")
@@ -208,13 +254,9 @@ def atom(mut p: ProofParser, mut k: Kernel) -> Term:
         t = term(p, k)
         p.expect(")", "expected `)`")
         return t
-    if p.eat("Prop"):
-        return Term.Sort(0)
-    if p.eat("Type"):
-        level = 0
-        if p.kind() == P_NUMBER:
-            level = level_number(p)
-        return Term.Sort(level + 1)
+    if p.is_at("Prop") or p.is_at("Type"):
+        level = sort_level(p)
+        return Term.Sort(level)
     if p.at_name():
         return reference(p, k)
     p.fail(p.gap(), "expected a term")
@@ -253,16 +295,6 @@ def binders(mut p: ProofParser, mut k: Kernel, mut names: list[int], mut domains
                 domains.append(domain)
                 p.scope.append(id)
         p.expect(")", "expected `)`")
-
-# Puts `body` inside the binders, as a function or as a function type.
-def wrap(names: list[int], domains: list[Term], body: Term, function: bool) -> Term:
-    t = body
-    for i in range(len(names) - 1, -1, -1):
-        if function:
-            t = Term.Lam(names[i], domains[i], t)
-        else:
-            t = Term.Pi(names[i], domains[i], t)
-    return t
 
 def leave(mut p: ProofParser, count: int):
     for i in range(count):
@@ -308,17 +340,12 @@ def term(mut p: ProofParser, mut k: Kernel) -> Term:
         return Term.Pi(blank, left, body)
     return left
 
-# Reads one declaration, after its keyword, and hands it to the kernel.
+# Reads one definition or theorem, after its keyword, and hands it to the kernel.
 # Returns where its name is, for errors.
 def definition(mut p: ProofParser, mut k: Kernel, theorem: bool) -> int:
     diverges
     at = p.pos()
-    name = new_name(p, k)
-    if p.err < 0 and find_decl(k, name) >= 0:
-        m = "`".copy()
-        put(m, k.names[name])
-        put(m, "` is already defined")
-        p.fail(at, m)
+    name = declared_name(p, k, "")
     names: list[int] = []
     domains: list[Term] = []
     binders(p, k, names, domains)
@@ -330,4 +357,55 @@ def definition(mut p: ProofParser, mut k: Kernel, theorem: bool) -> int:
         p.fail(p.pos(), "expected the next declaration")
     if p.err < 0:
         add_definition(k, name, wrap(names, domains, type, False), wrap(names, domains, value, True), theorem)
+    return at
+
+# Reads an inductive type and its constructors, after the keyword, and hands them to the kernel.
+# Returns where the name of the type is, or of the constructor that went wrong, for errors.
+def inductive(mut p: ProofParser, mut k: Kernel) -> int:
+    diverges
+    first = p.pos()
+    at = first
+    start = len(k.decls)
+    name = declared_name(p, k, "")
+    names: list[int] = []
+    domains: list[Term] = []
+    binders(p, k, names, domains)
+    p.expect(":", "expected `:` and a type")
+    arity = term(p, k)
+    if p.err < 0 and not p.at_declaration() and not p.is_at("|"):
+        p.fail(p.pos(), "expected `|` and a constructor, or the next declaration")
+    if p.err < 0:
+        begin_inductive(k, name, names, domains, arity)
+    prefix: list[u8] = []
+    if p.err < 0:
+        put(prefix, k.names[name])
+        put(prefix, ".")
+    more = True
+    while more:
+        diverges
+        more = p.err < 0 and not k.failed
+        if more:
+            more = p.eat("|")
+        if more:
+            at = p.pos()
+            ctor = declared_name(p, k, prefix)
+            own_names: list[int] = []
+            own_domains: list[Term] = []
+            binders(p, k, own_names, own_domains)
+            p.expect(":", "expected `:` and a type")
+            type = term(p, k)
+            leave(p, len(own_names))
+            if p.err < 0 and not p.at_declaration() and not p.is_at("|"):
+                p.fail(p.pos(), "expected `|` and a constructor, or the next declaration")
+            if p.err < 0:
+                add_constructor(k, start, ctor, wrap(own_names, own_domains, type, False))
+    if p.err < 0 and not k.failed:
+        at = first
+        motive = intern(k, "motive")
+        ih = intern(k, "ih")
+        major = intern(k, "x")
+        end_inductive(k, start, motive, ih, major)
+    if p.err >= 0 or k.failed:
+        abandon(k, start)
+        p.skip()
     return at

@@ -39,6 +39,15 @@ def put_name(mut out: list[u8], names: list[list[u8]], id: int):
     else:
         put(out, "_")
 
+def put_sort(mut out: list[u8], level: int):
+    if level == 0:
+        put(out, "Prop")
+    elif level == 1:
+        put(out, "Type")
+    else:
+        put(out, "Type ")
+        put_int(out, level - 1)
+
 # `tight` is 0 where anything fits, 1 where a binder needs brackets, and 2 where an application does too.
 def put_term(mut out: list[u8], names: list[list[u8]], ds: list[Decl], scope: Scope, t: Term, tight: int):
     diverges
@@ -46,22 +55,24 @@ def put_term(mut out: list[u8], names: list[list[u8]], ds: list[Decl], scope: Sc
         case Var(index):
             put_name(out, names, scope_name(scope, index))
         case Sort(level):
-            if level == 0:
-                put(out, "Prop")
-            elif level == 1:
-                put(out, "Type")
-            else:
-                if tight == 2:
-                    put(out, "(")
-                put(out, "Type ")
-                put_int(out, level - 1)
-                if tight == 2:
-                    put(out, ")")
+            if tight == 2 and level > 1:
+                put(out, "(")
+            put_sort(out, level)
+            if tight == 2 and level > 1:
+                put(out, ")")
         case Const(id):
             if 0 <= id < len(ds):
                 put_name(out, names, ds[id].name)
             else:
                 put(out, "?")
+        case Rec(ind, level):
+            if 0 <= ind < len(ds):
+                put_name(out, names, ds[ind].name)
+            else:
+                put(out, "?")
+            put(out, ".rec[")
+            put_sort(out, level)
+            put(out, "]")
         case Pi(name, domain, body):
             if tight > 0:
                 put(out, "(")

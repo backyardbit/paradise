@@ -21,7 +21,7 @@ Paradise is for code that agents write and people trust. The agent writes the co
 
 1. Lexer, parser and type checker. Done.
 2. `enum` and `match`. Done.
-3. **Proof checker.** Dependent functions, a predicative hierarchy of universes, strict `Prop`, inductive types with recursors, definitions, and conversion by normalization. Keep it small, and independent of the rest of the compiler.
+3. **Proof checker.** Dependent functions, a predicative hierarchy of universes, strict `Prop`, inductive types with recursors, definitions, and conversion by normalization. Keep it small, and independent of the rest of the compiler. Working: [proof-checker.md](proof-checker.md) has its rules and what it leaves out.
 4. Prover. It searches for proofs and hands them to the checker, so it needn't be trusted.
 5. Verifier. It turns contracts into propositions. `assume` blocks builds, and a `requires` that can never hold is an error. Failures also come in a structured format for agents.
 6. ARM64 model, code generator, and the theorem that connects them.

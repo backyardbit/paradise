@@ -8,6 +8,7 @@ enum Term:
     Var(index: int)                  # counted from the nearest binder, which is 0
     Sort(level: int)                 # 0 is `Prop`, and n + 1 is `Type n`
     Const(id: int)                   # which declaration
+    Rec(ind: int, level: int)        # the recursor of an inductive type, computing into `Sort(level)`
     Pi(name: int, domain: Term, body: Term)
     Lam(name: int, domain: Term, body: Term)
     App(fn: Term, arg: Term)
@@ -23,6 +24,8 @@ def mentions(t: Term, index: int) -> bool:
             return False
         case Const(_):
             return False
+        case Rec(_, _):
+            return False
         case Pi(_, domain, body):
             return mentions(domain, index) or mentions(body, index + 1)
         case Lam(_, domain, body):
@@ -31,6 +34,16 @@ def mentions(t: Term, index: int) -> bool:
             return mentions(fn, index) or mentions(arg, index)
         case Let(_, type, value, body):
             return mentions(type, index) or mentions(value, index) or mentions(body, index + 1)
+
+# Puts `body` inside binders, as a function or as a function type.
+def wrap(names: list[int], domains: list[Term], body: Term, function: bool) -> Term:
+    t = body
+    for i in range(len(names) - 1, -1, -1):
+        if function:
+            t = Term.Lam(names[i], domains[i], t)
+        else:
+            t = Term.Pi(names[i], domains[i], t)
+    return t
 
 def put(mut out: list[u8], s: list[u8]):
     for ch in s:

@@ -9,5 +9,5 @@ stage0/target/release/stage0 compiler/lexer.para compiler/ast.para compiler/pars
 clang -O2 -w "$@" build/paradise.c -o build/paradise
 # The proof checker is a program of its own, so that it can't come to depend on the compiler.
 stage0/target/release/stage0 kernel/term.para kernel/eval.para kernel/show.para kernel/check.para \
-    kernel/syntax.para kernel/main.para > build/kernel.c
+    kernel/inductive.para kernel/syntax.para kernel/main.para > build/kernel.c
 clang -O2 -w "$@" build/kernel.c -o build/kernel
