@@ -1,0 +1,217 @@
+# Tests the compiler and the proof checker. Paradise programs don't need these; a compiler that isn't
+# verified yet does.
+#
+#     ./build.sh && build/test
+#
+# It prints a line for each test, and exits with status 1 if any failed.
+#
+# This file is joined with common.para.
+
+class Tally:
+    tests: int
+    failed: int
+
+def report(mut tally: Tally, ok: bool, name: list[u8], detail: list[u8]):
+    tally.tests += 1
+    if ok:
+        print("ok    ", end="")
+        write(name)
+        print()
+    else:
+        tally.failed += 1
+        print("FAIL  ", end="")
+        write(name)
+        print()
+        write(detail)
+        if len(detail) > 0 and detail[len(detail) - 1] != "\n":
+            print()
+
+# Every line marked `#!` must give an error containing that text, and no other line may give one.
+def rejects(mut tally: Tally, program: list[u8], file: list[u8], label: list[u8]):
+    diverges
+    problems: list[u8] = []
+    expected = check_rejections(program, file, 300, problems)
+    name = file.copy()
+    say(name, " (")
+    say_int(name, expected)
+    say(name, " expected errors)")
+    say(name, label)
+    report(tally, len(problems) == 0, name, problems)
+
+# The compiler must accept the program that the files make together.
+def compiles(mut tally: Tally, name: list[u8], files: list[list[u8]]):
+    argv = words("build/paradise check")
+    for f in files:
+        argv.append(f.copy())
+    printed: list[u8] = []
+    status = start(argv, printed, 300, 0)
+    report(tally, status == 0, name, printed[0:min(len(printed), 3000)])
+
+# A program that says what it prints, in lines that start with `# prints: `, must print just that. It
+# is built with the sanitizers, so a memory error or an overflow in it fails the test.
+def prints(mut tally: Tally, file: list[u8]):
+    source: list[u8] = []
+    lines: list[list[u8]] = []
+    want: list[u8] = []
+    if read_file(file, source):
+        split_lines(source, lines)
+    for line in lines:
+        if starts_with(line, "# prints: "):
+            say(want, line[10:len(line)])
+            want.append("\n")
+    if len(want) == 0:
+        return
+    name = "running ".copy()
+    say(name, file)
+    got: list[u8] = []
+    if not build_program([file.copy()], "-O1 -fsanitize=address,undefined", "build/scratch.c", "build/test_example"):
+        report(tally, False, name, "  it doesn't build")
+        return
+    status = start(["build/test_example".copy()], got, 300, 0)
+    detail = "  exit status ".copy()
+    say_int(detail, status)
+    say(detail, ", and it printed:\n")
+    say(detail, got)
+    report(tally, status == 0 and got == want, name, detail)
+
+# The second proof checker must reject just the lines of the file that are marked `#!`.
+def second_agrees(mut tally: Tally, file: list[u8]):
+    diverges
+    source: list[u8] = []
+    want: list[Note] = []
+    if read_file(file, source):
+        marked(source, want)
+    printed: list[u8] = []
+    status = start(["build/second".copy(), "check".copy(), file.copy()], printed, 300, 0)
+    lines: list[list[u8]] = []
+    split_lines(printed, lines)
+    # What it prints for a declaration it rejects starts with `line N:`.
+    got: list[int] = []
+    for line in lines:
+        if starts_with(line, "line "):
+            colon = find_part(line, ":", 0)
+            if colon > 5:
+                got.append(number(line[5:colon]))
+    ok = status == 0 or status == 1
+    if (status == 1) != (len(want) > 0):
+        ok = False
+    for w in want:
+        found = False
+        for g in got:
+            if g == w.line:
+                found = True
+        if not found:
+            ok = False
+    for g in got:
+        found = False
+        for w in want:
+            if g == w.line:
+                found = True
+        if not found:
+            ok = False
+    name = "the second proof checker on ".copy()
+    say(name, file)
+    detail = "  exit status ".copy()
+    say_int(detail, status)
+    say(detail, ", and it printed:\n")
+    say(detail, tail(printed, 3000))
+    report(tally, ok, name, detail)
+
+def fuzzes(mut tally: Tally, options: list[u8], label: list[u8], corpus: list[list[u8]]):
+    argv = words(options)
+    for f in corpus:
+        argv.append(f.copy())
+    printed: list[u8] = []
+    status = start(argv, printed, 0, 0)
+    name = "fuzzing the proof checker".copy()
+    say(name, label)
+    report(tally, status == 0, name, tail(printed, 3000))
+
+def main() -> int:
+    diverges
+    tally = Tally(0, 0)
+
+    found: list[list[u8]] = []
+    files_in("tests", "reject_", ".para", found)
+    for f in found:
+        rejects(tally, "build/paradise", f, "")
+
+    # Every program of this repository, as the compiler sees it. These lists are the ones in build.sh.
+    compiler: list[list[u8]] = []
+    in_dir("compiler", "lexer ast parser types checker main", compiler)
+    compiles(tally, "the compiler's own source", compiler)
+    kernel: list[list[u8]] = []
+    for part in kernel_parts():
+        in_dir("kernel", part, kernel)
+    compiles(tally, "the proof checker's own source", kernel)
+    # The prover will call the proof checker from inside the compiler, so their names must not clash.
+    both: list[list[u8]] = []
+    in_dir("compiler", "lexer ast parser types checker", both)
+    in_dir("kernel", "term eval show check inductive", both)
+    compiles(tally, "the compiler and the proof checker together", both)
+    second: list[list[u8]] = []
+    in_dir("tests/second", "tree check main", second)
+    compiles(tally, "the second proof checker's source", second)
+    fuzzer: list[list[u8]] = []
+    in_dir("tests/second", "tree", fuzzer)
+    in_dir("tests/tools", "common fuzz", fuzzer)
+    compiles(tally, "the fuzzer's source", fuzzer)
+    mutants: list[list[u8]] = []
+    in_dir("tests/tools", "common mutants", mutants)
+    compiles(tally, "the source of the tool that plants bugs", mutants)
+    runner: list[list[u8]] = []
+    in_dir("tests/tools", "common run", runner)
+    compiles(tally, "the source of this test runner", runner)
+    examples: list[list[u8]] = []
+    files_in("examples", "", ".para", examples)
+    for f in examples:
+        compiles(tally, f, [f.copy()])
+    for f in examples:
+        prints(tally, f)
+
+    # The proof checker's tests run twice: as built, and with the sanitizers, because a memory error or
+    # an overflow inside it could make it accept a false proof.
+    flags = "-O1 -fsanitize=address,undefined -fno-sanitize-recover=all"
+    built = build_program(kernel, flags, "build/scratch.c", "build/test_kernel")
+    report(tally, built, "building the proof checker with sanitizers", "")
+    reject: list[list[u8]] = []
+    accept: list[list[u8]] = []
+    files_in("tests", "reject_", ".proof", reject)
+    files_in("tests", "accept_", ".proof", accept)
+    for round in range(2):
+        program = "build/kernel".copy()
+        label = "".copy()
+        if round == 1:
+            program = "build/test_kernel".copy()
+            label = ", with sanitizers".copy()
+        for f in reject:
+            rejects(tally, program, f, label)
+        for f in accept:
+            printed: list[u8] = []
+            # Only this exact outcome counts. A crash, a timeout or anything else is a failure.
+            ok = accepts(program, f, "proofs ok: ", 300, printed)
+            name = f.copy()
+            say(name, label)
+            report(tally, ok, name, printed[0:min(len(printed), 3000)])
+
+    # The second proof checker, in tests/second/, must reject the same lines and accept the same files.
+    # The files named `deep` take it too much memory.
+    corpus: list[list[u8]] = []
+    for f in reject:
+        if find_part(f, "deep", 0) < 0:
+            second_agrees(tally, f)
+    for f in accept:
+        if find_part(f, "deep", 0) < 0:
+            second_agrees(tally, f)
+            corpus.append(f.copy())
+
+    # Damaged proofs, on which the proof checker must agree with the second one. This is a short run.
+    # `build/fuzz --count 100000 --seed N FILE.proof...` is a long one.
+    fuzzes(tally, "build/fuzz --count 400", "", corpus)
+    fuzzes(tally, "build/fuzz --count 100 --sanitized --kernel build/test_kernel", ", with sanitizers", corpus)
+
+    if tally.failed > 0:
+        print(tally.failed, "of", tally.tests, "tests failed")
+        return 1
+    print("all", tally.tests, "tests passed")
+    return 0
