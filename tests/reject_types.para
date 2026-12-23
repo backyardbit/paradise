@@ -228,3 +228,17 @@ def shapes(s: Shape, n: int, mut out: list[Shape]) -> int:
             return len(parts)
         case Dot:
             return 0
+
+def outside(argv: list[list[u8]], mut out: list[u8], name: list[u8]) -> int:
+    requires len(out) == run(argv, out)     #! contracts and proofs can't call `run`
+    a = run(argv, out)
+    b = run_within(argv, out, 1, 64)
+    c = run_within(argv, out)               #! `run_within` is missing arguments
+    d = run_within(argv, out, 1, 64, 0)     #! `run_within` has too many arguments
+    e = run_within(argv, out, name, 64)     #! expected `int`, but this is `list[u8]`
+    f = run_within(argv, out, 1, True)      #! expected `int`, but this is `bool`
+    g = run_within(name, out, 1, 64)        #! expected `list[list[u8]]`, but this is `list[u8]`
+    h = run_within(argv, name, 1, 64)       #! `name` is read-only
+    k: bool = run_within(argv, out, 1, 64)  #! expected `bool`, but this is `int`
+    m = 1 + run_within(argv, out, 1, 64)    #! this call changes its arguments, so it needs its own statement
+    return a + b

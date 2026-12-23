@@ -529,6 +529,7 @@ impl<'a> Gen<'a> {
             "read_file" => Some(("pd_read_file", vec![(bytes.clone(), false), (bytes.clone(), true)], Type::Bool)),
             "write_file" => Some(("pd_write_file", vec![(bytes.clone(), false), (bytes.clone(), false)], Type::Bool)),
             "run" => Some(("pd_run", vec![(Type::List(Box::new(bytes.clone())), false), (bytes.clone(), true)], INT)),
+            "run_within" => Some(("pd_run_within", vec![(Type::List(Box::new(bytes.clone())), false), (bytes.clone(), true), (INT, false), (INT, false)], INT)),
             "args" => Some(("pd_args", vec![], Type::List(Box::new(bytes.clone())))),
             _ => None,
         };

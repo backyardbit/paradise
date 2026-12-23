@@ -1,0 +1,19 @@
+# Starting other programs, with and without a limit on the time they may use.
+# prints: hello
+# prints: status 0
+# prints: status 3
+# prints: can't start: 127
+# prints: stopped for time: -2
+
+def main():
+    out: list[u8] = []
+    status = run(["echo".copy(), "hello".copy()], out)
+    write(out)
+    print("status", status)
+    status = run_within(["sh".copy(), "-c".copy(), "exit 3".copy()], out, 5, 0)
+    print("status", status)
+    status = run(["no-such-program-anywhere".copy()], out)
+    print("can't start:", status)
+    # One second of processor time for a loop that would never end.
+    status = run_within(["sh".copy(), "-c".copy(), "while :; do :; done".copy()], out, 1, 0)
+    print("stopped for time:", status)

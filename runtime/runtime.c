@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -131,8 +132,10 @@ static bool pd_write_file(L_u8 path, L_u8 data) {
 }
 
 // Runs argv[0] from PATH with stdin from /dev/null, and collects its stdout.
-// Returns its exit status, or -1 if it couldn't start or was killed.
-static int64_t pd_run(L_L_u8 argv, L_u8 *out) {
+// Returns its exit status, which is 127 if there is no such program, or -1 if it was killed.
+// The program may use `seconds` of processor time and `megabytes` of memory at most, where 0 means any
+// amount. If it is stopped for using more time, the result is -2.
+static int64_t pd_run_within(L_L_u8 argv, L_u8 *out, int64_t seconds, int64_t megabytes) {
     int fds[2], st;
     pd_flush();
     if (argv.n == 0 || pipe(fds)) return -1;
@@ -146,6 +149,14 @@ static int64_t pd_run(L_L_u8 argv, L_u8 *out) {
         dup2(fds[1], 1);
         close(fds[0]);
         close(fds[1]);
+        if (seconds > 0) {
+            struct rlimit r = {(rlim_t)seconds, (rlim_t)seconds + 1};
+            setrlimit(RLIMIT_CPU, &r);
+        }
+        if (megabytes > 0) {
+            struct rlimit r = {(rlim_t)megabytes << 20, (rlim_t)megabytes << 20};
+            setrlimit(RLIMIT_AS, &r);
+        }
         execvp(av[0], av);
         _exit(127);
     }
@@ -155,9 +166,13 @@ static int64_t pd_run(L_L_u8 argv, L_u8 *out) {
     close(fds[0]);
     for (int64_t i = 0; i < argv.n; i++) free(av[i]);
     free(av);
-    if (pid < 0 || waitpid(pid, &st, 0) < 0 || !WIFEXITED(st)) return -1;
+    if (pid < 0 || waitpid(pid, &st, 0) < 0) return -1;
+    if (seconds > 0 && WIFSIGNALED(st) && (WTERMSIG(st) == SIGXCPU || WTERMSIG(st) == SIGKILL)) return -2;
+    if (!WIFEXITED(st)) return -1;
     return WEXITSTATUS(st);
 }
+
+static int64_t pd_run(L_L_u8 argv, L_u8 *out) { return pd_run_within(argv, out, 0, 0); }
 
 // The program runs on a large stack of its own, because syntax trees and proofs make for deep recursion.
 // Below it is a stretch of memory that can't be touched. Running into that ends the program the way

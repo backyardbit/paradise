@@ -28,9 +28,10 @@ B_ARGS = 14
 B_PRINT = 15
 B_WRITE = 16
 B_ORD = 17
-B_COPY = 18
-B_APPEND = 19
-B_POP = 20
+B_RUN_WITHIN = 18
+B_COPY = 19
+B_APPEND = 20
+B_POP = 21
 
 # Kinds of local
 L_LOCAL = 0
@@ -838,7 +839,7 @@ def count_args(mut ck: Checker, n: int, name: list[u8], have: int, need: int) ->
 
 def builtin(ck: Checker, id: int) -> int:
     names = ["", "len", "old", "min", "max", "abs", "wrapping_add", "wrapping_sub", "wrapping_mul", "permutation",
-        "read_input", "read_file", "write_file", "run", "args", "print", "write", "ord"]
+        "read_input", "read_file", "write_file", "run", "args", "print", "write", "ord", "run_within"]
     for i, s in enumerate(names):
         if i > 0 and ck.ast.name_is(id, s):
             return i
@@ -923,6 +924,8 @@ def builtin_call(mut ck: Checker, n: int, x: Node, b: int, args: list[int], want
         need = 2
     elif b == B_READ_FILE or b == B_WRITE_FILE or b == B_RUN:
         need = 2
+    elif b == B_RUN_WITHIN:
+        need = 4
     if not count_args(ck, n, name, len(args), need):
         return TY_BAD
     if b == B_LEN:
@@ -970,9 +973,13 @@ def builtin_call(mut ck: Checker, n: int, x: Node, b: int, args: list[int], want
         check(ck, args[0], TY_BYTES, False)
         return TY_NONE
     first = TY_BYTES
-    if b == B_RUN:
+    if b == B_RUN or b == B_RUN_WITHIN:
         first = list_of(ck, TY_BYTES)
     check(ck, args[0], first, False)
+    if b == B_RUN_WITHIN:
+        # The seconds of processor time and the megabytes of memory that the program may use.
+        check(ck, args[2], TY_INT, False)
+        check(ck, args[3], TY_INT, False)
     if b == B_WRITE_FILE:
         check(ck, args[1], TY_BYTES, False)
         return TY_BOOL
@@ -982,7 +989,7 @@ def builtin_call(mut ck: Checker, n: int, x: Node, b: int, args: list[int], want
         ck.fail1(args[1], "expected `list[u8]`, but this is `", type_name(ck, t), "`")
     if overlap(path(ck, args[0]), path(ck, args[1])):
         ck.fail(n, "the same list can't be both the input and the output")
-    if b == B_RUN:
+    if b == B_RUN or b == B_RUN_WITHIN:
         return TY_INT
     return TY_BOOL
 
