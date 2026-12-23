@@ -206,7 +206,7 @@ def main() -> int:
             corpus.append(f.copy())
 
     # Damaged proofs, on which the proof checker must agree with the second one. This is a short run.
-    # `build/fuzz --count 100000 --seed N FILE.proof...` is a long one.
+    # `build/fuzz --count 20000 --seed N FILE.proof...` is a long one.
     fuzzes(tally, "build/fuzz --count 400", "", corpus)
     fuzzes(tally, "build/fuzz --count 100 --sanitized --kernel build/test_kernel", ", with sanitizers", corpus)
 

@@ -10,6 +10,9 @@
 # It prints each disagreement and then exits with status 1. A checker may give up on a proof by running
 # out of time, memory or stack. That is never an answer, and it is counted.
 #
+# Stage 0 never frees memory, so this program grows by about 20 MB for every thousand changes it tries.
+# For a very long run, start it several times with different seeds.
+#
 # This file is joined with tests/second/tree.para, for the syntax trees and their reader, and common.para.
 
 IS_NAME = 0
@@ -835,17 +838,20 @@ def main() -> int:
     kernel_gave_up = 0
     skipped = 0
     failures = 0
+    whole: list[u8] = []
     for round in range(count):
         pick = rng.below(len(cases))
-        before: list[u8] = []
-        mutant = random_inductive(rng, ns)
-        if not rng.chance(15):
-            before = shown[cases[pick].file][0:cases[pick].before]
+        # How much of the file that the declaration is from comes before it.
+        before = 0
+        mutant = cases[pick].decl.copy()
+        if rng.chance(15):
+            mutant = random_inductive(rng, ns)
+        else:
+            before = cases[pick].before
             times = [1, 1, 1, 2, 3]
-            if cases[pick].decl.kind == D_INDUCTIVE:
+            if mutant.kind == D_INDUCTIVE:
                 times = [1, 1, 2]
             which = rng.below(len(times))
-            mutant = cases[pick].decl.copy()
             for k in range(times[which]):
                 if mutant.kind == D_INDUCTIVE:
                     mutant = mutate_inductive(rng, ns, cp, mutant)
@@ -871,9 +877,15 @@ def main() -> int:
                 print("FAIL  this reads back as a different declaration:")
                 write(text)
                 print("\n")
-            say(before, text)
-            before.append("\n")
-            if not write_file(scratch, before):
+            # One list is used again each time, because stage 0 never frees memory.
+            while len(whole) > 0:
+                decreases len(whole)
+                whole.pop()
+            for at in range(before):
+                whole.append(shown[cases[pick].file][at])
+            say(whole, text)
+            whole.append("\n")
+            if not write_file(scratch, whole):
                 print("fuzz: can't write ", end="")
                 write(scratch)
                 print()
