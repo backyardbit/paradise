@@ -2,7 +2,8 @@
 
 Read `docs/design.md` first. Its table of settled decisions is the project owner's; don't reopen them.
 
-- Write new parts of the compiler in Paradise, under `compiler/`. Change `stage0/` (Rust) only to support a feature the compiler needs.
+- **Everything is written in Paradise:** the compiler (under `compiler/`), the proof checker, and every tool around them, including test runners, fuzzers, second implementations to test against, and one-off scripts. Being for tests only is not an exception. When Paradise lacks what a tool needs, such as starting a process or random numbers, add that to `stage0/` and to the compiler, with tests, and then write the tool in Paradise.
+- The only code in other languages is the scaffolding that roadmap step 7 deletes: `stage0/` (Rust), `runtime/` (C) and `build.sh`. Change it only to support a feature that Paradise code needs. The Python files in `tests/` are left over and are being ported to Paradise: add nothing to them, and add no new ones.
 - The proof checker is in `kernel/` and builds as its own program. It must not use anything from `compiler/`. `docs/proof-checker.md` has its rules.
 - `./build.sh` builds the compiler and the proof checker with stage 0, and `python3 tests/run.py` runs every test. For memory bugs, build with `./build.sh -g -fsanitize=address,undefined` and set `ASAN_OPTIONS=detect_leaks=0`, since stage 0 never frees memory.
 - Files are joined in the order listed in `build.sh`, and all functions share one namespace. `tests/run.py` has the same lists.
