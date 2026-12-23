@@ -29,9 +29,10 @@ B_PRINT = 15
 B_WRITE = 16
 B_ORD = 17
 B_RUN_WITHIN = 18
-B_COPY = 19
-B_APPEND = 20
-B_POP = 21
+B_LIST_DIR = 19
+B_COPY = 20
+B_APPEND = 21
+B_POP = 22
 
 # Kinds of local
 L_LOCAL = 0
@@ -839,7 +840,7 @@ def count_args(mut ck: Checker, n: int, name: list[u8], have: int, need: int) ->
 
 def builtin(ck: Checker, id: int) -> int:
     names = ["", "len", "old", "min", "max", "abs", "wrapping_add", "wrapping_sub", "wrapping_mul", "permutation",
-        "read_input", "read_file", "write_file", "run", "args", "print", "write", "ord", "run_within"]
+        "read_input", "read_file", "write_file", "run", "args", "print", "write", "ord", "run_within", "list_dir"]
     for i, s in enumerate(names):
         if i > 0 and ck.ast.name_is(id, s):
             return i
@@ -922,7 +923,7 @@ def builtin_call(mut ck: Checker, n: int, x: Node, b: int, args: list[int], want
         need = 0
     elif b == B_MIN or b == B_MAX or b == B_PERMUTATION or B_WRAP_ADD <= b <= B_WRAP_MUL:
         need = 2
-    elif b == B_READ_FILE or b == B_WRITE_FILE or b == B_RUN:
+    elif b == B_READ_FILE or b == B_WRITE_FILE or b == B_RUN or b == B_LIST_DIR:
         need = 2
     elif b == B_RUN_WITHIN:
         need = 4
@@ -985,8 +986,11 @@ def builtin_call(mut ck: Checker, n: int, x: Node, b: int, args: list[int], want
         return TY_BOOL
     need_effects(ck, n, effects)
     t = mutable_place(ck, args[1])
-    if t != TY_BYTES and t != TY_BAD:
-        ck.fail1(args[1], "expected `list[u8]`, but this is `", type_name(ck, t), "`")
+    out = TY_BYTES
+    if b == B_LIST_DIR:
+        out = list_of(ck, TY_BYTES)
+    if t != out and t != TY_BAD:
+        ck.fail2(args[1], "expected `", type_name(ck, out), "`, but this is `", type_name(ck, t), "`")
     if overlap(path(ck, args[0]), path(ck, args[1])):
         ck.fail(n, "the same list can't be both the input and the output")
     if b == B_RUN or b == B_RUN_WITHIN:

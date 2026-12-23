@@ -241,4 +241,12 @@ def outside(argv: list[list[u8]], mut out: list[u8], name: list[u8]) -> int:
     h = run_within(argv, name, 1, 64)       #! `name` is read-only
     k: bool = run_within(argv, out, 1, 64)  #! expected `bool`, but this is `int`
     m = 1 + run_within(argv, out, 1, 64)    #! this call changes its arguments, so it needs its own statement
+    found: list[list[u8]] = []
+    o = list_dir(name, found)
+    p = list_dir(name)                      #! `list_dir` is missing arguments
+    q = list_dir(name, out)                 #! expected `list[list[u8]]`, but this is `list[u8]`
+    r = list_dir(argv, found)               #! expected `list[u8]`, but this is `list[list[u8]]`
+    s = list_dir(name, argv)                #! `argv` is read-only
+    t: int = list_dir(name, found)          #! expected `int`, but this is `bool`
+    u = read_file(name, found)              #! expected `list[u8]`, but this is `list[list[u8]]`
     return a + b

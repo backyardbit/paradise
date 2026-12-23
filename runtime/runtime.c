@@ -1,4 +1,5 @@
 // Paradise runtime. Everything is static, so clang drops whatever a program doesn't use.
+#include <dirent.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
@@ -129,6 +130,34 @@ static bool pd_write_file(L_u8 path, L_u8 data) {
     if (fd < 0) return false;
     bool ok = pd_write_all(fd, data.d, (size_t)data.n);
     return close(fd) == 0 && ok;
+}
+
+static int pd_name_order(const void *a, const void *b) {
+    const L_u8 *x = a, *y = b;
+    int64_t n = x->n < y->n ? x->n : y->n;
+    int c = n ? memcmp(x->d, y->d, (size_t)n) : 0;
+    return c ? c : (x->n > y->n) - (x->n < y->n);
+}
+
+// The names of what is in a directory, in order, without `.` and `..`. False if it can't be read.
+static bool pd_list_dir(L_u8 path, L_L_u8 *out) {
+    char *p = pd_cstr(path);
+    DIR *dir = opendir(p);
+    struct dirent *e;
+    free(p);
+    if (!dir) return false;
+    out->n = 0;
+    while ((e = readdir(dir))) {
+        L_u8 s = {0};
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        s.n = s.cap = (int64_t)strlen(e->d_name);
+        s.d = pd_alloc(s.n, 1);
+        if (s.n) memcpy(s.d, e->d_name, (size_t)s.n);
+        PD_PUSH(out, s);
+    }
+    closedir(dir);
+    if (out->n) qsort(out->d, (size_t)out->n, sizeof *out->d, pd_name_order);
+    return true;
 }
 
 // Runs argv[0] from PATH with stdin from /dev/null, and collects its stdout.
