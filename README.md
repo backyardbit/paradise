@@ -38,12 +38,12 @@ def binary_search(xs: list[int], target: int) -> int:
 
 ## Building
 
-You need clang, Rust and Python 3.
+You need clang and Rust.
 
 ```sh
 ./build.sh
 build/paradise check examples/binary_search.para
-python3 tests/run.py
+build/test
 ```
 
 ## License

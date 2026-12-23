@@ -133,13 +133,15 @@ A value is a proof when its type is a proposition. That is decided from the head
 
 ## Tests
 
-`python3 tests/run.py` runs all of these except the last, and runs the proof checker twice: as built, and with the address and undefined-behaviour sanitizers, because a memory error or an overflow inside the checker could make it accept something false.
+`build/test` runs all of these except the last, and runs the proof checker twice: as built, and with the address and undefined-behaviour sanitizers, because a memory error or an overflow inside the checker could make it accept something false.
 
 - `tests/accept_*.proof` must pass.
 - In `tests/reject_*.proof`, every line marked `#!` must be rejected with that message, and no other line may be.
-- `tests/oracle.py` is a second checker, in Python, written separately from the rules above. It works differently on purpose: it rewrites terms by substitution, it finds proofs by working out their types, and it builds recursors out of terms with named holes. It must reject the same lines and accept the same files. It is slow and only for tests.
-- `tests/fuzz.py` damages the accepted proofs at random and requires the two checkers to agree on each result. About one damaged proof in seven is still a proof. It also makes up inductive types, about half of which break one of the rules.
-- `tests/mutants.py` tests the tests. It plants one bug at a time in a copy of the checker, such as a dropped universe check or a positivity check that looks at too little, and reports any that the files above don't catch. It takes a few minutes.
+- `tests/second/` is a second checker, written separately from the rules above. It shares no code with `kernel/` and works differently on purpose: it rewrites terms by substitution, it finds proofs by working out their types, and it builds recursors out of terms with named holes. It must reject the same lines and accept the same files, apart from the two files named `deep`, which take it too much memory. It is only for tests.
+- `build/fuzz`, from `tests/tools/fuzz.para`, damages the accepted proofs at random and requires the two checkers to agree on each result. About one damaged proof in seven is still a proof. It also makes up inductive types, about half of which break one of the rules.
+- `build/mutants`, from `tests/tools/mutants.para`, tests the tests. It plants one bug at a time in a copy of the checker, such as a dropped universe check or a positivity check that looks at too little, and reports any that the files above don't catch. It takes about a quarter of an hour.
+
+The second checker and these tools are Paradise programs, so `stage0`, clang and the runtime compile them as they compile the checker. A fault there that misleads both checkers in the same way would go unnoticed.
 
 The checker recurses as deep as the proof it is given, so compiled programs run on a 1 GB stack. A program that still runs out stops with `out of stack` and exit status 134, as it does when it runs out of memory. That is a failure to answer, and never an answer.
 
@@ -148,5 +150,5 @@ The checker recurses as deep as the proof it is given, so compiled programs run 
 - Inductive types that are defined together, or that are used inside another type in their own declaration, such as a tree whose node holds a `List` of trees.
 - Universe polymorphism and cumulativity. A definition or an inductive type that should work in several universes has to be repeated.
 - Axioms. Every theorem is proved from nothing.
-- Laziness. The checker computes both sides of a comparison in full before it looks at them, and `stage0` never frees memory. A proof that mentions a very large computation, such as a million-step one on numbers written as functions, can run the checker out of time or memory even when it is plainly wrong. It then stops without an answer, which `tests/fuzz.py` reports as giving up.
+- Laziness. The checker computes both sides of a comparison in full before it looks at them, and `stage0` never frees memory. A proof that mentions a very large computation, such as a million-step one on numbers written as functions, can run the checker out of time or memory even when it is plainly wrong. It then stops without an answer, which the fuzzer reports as giving up.
 - Error messages show types with every definition unfolded, and give the declaration but not the place inside it.
