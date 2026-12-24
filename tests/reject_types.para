@@ -25,6 +25,18 @@ enum Shape:
 enum Never:                                 #! no value of this type
     More(rest: Never)
 
+enum Left:                                  #! no value of this type
+    L(right: Right)
+
+enum Right:                                 #! no value of this type
+    R(left: Left)
+
+enum Forest:
+    Roots(root: Branch)
+
+class Branch:
+    children: list[Forest]
+
 LIMIT = 10
 START = UserId(1)
 
@@ -192,6 +204,9 @@ def shapes(s: Shape, n: int, mut out: list[Shape]) -> int:
     h = b.radius                            #! use `match`
     same = a == b
     out.append(s)
+    match out.pop():                        #! this call changes its arguments
+        case _:
+            pass
     match n:                                #! needs an enum
         case Dot:
             pass

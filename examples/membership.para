@@ -1,0 +1,12 @@
+# prints: True True False
+# prints: True True
+
+enum Tree:
+    Fork(left: Tree, right: Tree)
+    Leaf(value: int)
+
+def main():
+    trees = [Tree.Fork(Tree.Leaf(1), Tree.Leaf(2))]
+    same = Tree.Fork(Tree.Leaf(1), Tree.Leaf(2))
+    print(same in trees, Tree.Leaf(1) not in trees, same not in trees)
+    print("text" in ["text"], [1, 2] in [[1, 2], [3]])

@@ -16,6 +16,13 @@ pub struct Gen<'a> {
     decls: Vec<(String, Type)>,
 }
 
+fn same(t: &Type, a: String, b: String) -> String {
+    match t {
+        Type::List(_) | Type::Struct(_) | Type::Str => format!("eq_{}({}, {})", mangle(t), a, b),
+        _ => format!("{} == {}", a, b),
+    }
+}
+
 pub fn generate(p: &Program, runtime: &str) -> Res<String> {
     let mut g = Gen { p, vars: HashMap::new(), ret: Type::None, out: String::new(), tmp: 0, lists: vec![], decls: vec![] };
     for s in &p.structs { for (_, t) in &s.fields { g.ctype(t); } }
@@ -65,10 +72,6 @@ pub fn generate(p: &Program, runtime: &str) -> Res<String> {
     // Structural equality.
     let eq: Vec<Type> = all.iter().cloned().chain(p.enums.iter().map(|e| Type::Struct(e.name.clone()))).collect();
     for t in &eq { o += &format!("static bool eq_{0}({0} a, {0} b);\n", mangle(t)) }
-    let same = |t: &Type, a: String, b: String| match t {
-        Type::List(_) | Type::Struct(_) | Type::Str => format!("eq_{}({}, {})", mangle(t), a, b),
-        _ => format!("{} == {}", a, b),
-    };
     for t in &eq {
         let body = match t {
             Type::Struct(n) => match p.enumeration(n) {
@@ -380,15 +383,18 @@ impl<'a> Gen<'a> {
                         let Some(et) = t.elem() else { return err(r.span, "`in` needs a list or string") };
                         let x = self.expr(left, Some(&et))?.0;
                         let (xs, v, f) = (self.fresh(), self.fresh(), self.fresh());
-                        let c = format!("({{ {} {xs} = {}; {} {v} = {}; bool {f} = false; for (int64_t i = 0; i < {xs}.n && !{f}; i++) {f} = {xs}.d[i] == {v}; {f}; }})", mangle(&t), l, mangle(&et), x);
+                        let equal = same(&et, format!("{xs}.d[i]"), v.clone());
+                        let c = format!("({{ {} {xs} = {}; {} {v} = {}; bool {f} = false; for (int64_t i = 0; i < {xs}.n && !{f}; i++) {f} = {equal}; {f}; }})", mangle(&t), l, mangle(&et), x);
                         parts.push(if *o == CmpOp::In { c } else { format!("!{}", c) });
                     } else {
                         let (x, y, t) = self.pair(left, r, None)?;
-                        let op = match o { CmpOp::Lt => "<", CmpOp::Le => "<=", CmpOp::Gt => ">", CmpOp::Ge => ">=", CmpOp::Eq => "==", _ => "!=" };
-                        parts.push(match t.elem() {
-                            _ if matches!(t, Type::Struct(_) | Type::List(_) | Type::Str) && matches!(o, CmpOp::Eq | CmpOp::Ne) =>
-                                format!("{}eq_{}({}, {})", if *o == CmpOp::Ne { "!" } else { "" }, mangle(&t), x, y),
-                            None if !matches!(t, Type::Struct(_)) => format!("{} {} {}", x, op, y),
+                        parts.push(match o {
+                            CmpOp::Eq => same(&t, x, y),
+                            CmpOp::Ne => format!("!({})", same(&t, x, y)),
+                            _ if t.elem().is_none() && !matches!(t, Type::Struct(_)) => {
+                                let op = match o { CmpOp::Lt => "<", CmpOp::Le => "<=", CmpOp::Gt => ">", _ => ">=" };
+                                format!("{} {} {}", x, op, y)
+                            }
                             _ => return err(e.span, format!("stage 0 can't compare `{}`", t)),
                         });
                     }

@@ -40,8 +40,8 @@ L_PARAM = 1      # borrowed: read-only
 L_MUT = 2        # a `mut` parameter
 L_LOOP = 3       # a loop variable: read-only
 L_GHOST = 4
-L_MATCH = 6      # bound by `case`: read-only
 L_BOUND = 5      # bound by `all` or `any`, or `result`
+L_MATCH = 6      # bound by `case`: read-only
 
 UNSET = 0
 SET = 1
@@ -1202,7 +1202,7 @@ def stmt_check(mut ck: Checker, n: int, x: Node):
 
 def match_check(mut ck: Checker, n: int, x: Node):
     diverges
-    ck.effects = True
+    ck.effects = False
     t = type_of(ck, x.a, TY_BAD)
     info = ck.type(t)
     if info.kind != K_ENUM or not 0 <= info.ref < len(ck.enums):
@@ -1561,26 +1561,35 @@ def declare_variants(mut ck: Checker, e: int, n: int):
     if 0 <= e < len(ck.enums):
         ck.enums[e].variants = variants
 
-# Whether some value of type `t` can be built in at most `depth` nested steps.
-def buildable(ck: Checker, t: TypeId, depth: int) -> bool:
-    decreases depth
-    if depth <= 0:
-        return False
-    x = ck.type(t)
-    if x.kind == K_CLASS and 0 <= x.ref < len(ck.classes):
-        for f in ck.classes[x.ref].fields:
-            if not buildable(ck, f.type, depth - 1):
-                return False
-        return True
-    if x.kind == K_ENUM and 0 <= x.ref < len(ck.enums):
-        for v in ck.enums[x.ref].variants:
-            ok = True
-            for f in v.fields:
-                ok = ok and buildable(ck, f.type, depth - 1)
-            if ok:
-                return True
-        return False
+def can_build(fields: list[Field], ready: list[bool]) -> bool:
+    for f in fields:
+        if not ready[int(f.type)]:
+            return False
     return True
+
+# Start with scalars and empty lists. Each pass adds types with a finite construction.
+def check_constructors(mut ck: Checker):
+    ready: list[bool] = []
+    for t in ck.types:
+        ready.append(t.kind != K_CLASS and t.kind != K_ENUM)
+    for round in range(len(ck.classes) + len(ck.enums)):
+        changed = False
+        for c in ck.classes:
+            if not ready[int(c.type)] and can_build(c.fields, ready):
+                ready[int(c.type)] = True
+                changed = True
+        for e in ck.enums:
+            if not ready[int(e.type)]:
+                for v in e.variants:
+                    if can_build(v.fields, ready):
+                        ready[int(e.type)] = True
+                        changed = True
+                        break
+        if not changed:
+            break
+    for i in range(len(ck.enums)):
+        if not ready[int(ck.enums[i].type)]:
+            ck.fail(ck.enums[i].node, "no value of this type can ever be built, because every variant needs another one first")
 
 def declare_fields(mut ck: Checker, c: int, n: int):
     diverges
@@ -1602,9 +1611,7 @@ def declare_items(mut ck: Checker, items: list[int]):
         elif x.kind == N_ENUMDEF:
             declare_variants(ck, e, n)
             e += 1
-    for i in range(len(ck.enums)):
-        if not buildable(ck, ck.enums[i].type, len(ck.enums) + len(ck.classes) + 1):
-            ck.fail(ck.enums[i].node, "no value of this type can ever be built, because every variant needs another one first")
+    check_constructors(ck)
     for i in range(len(ck.classes)):
         for f in ck.classes[i].fields.copy():
             if holds(ck, f.type, i, len(ck.types) + 1):
