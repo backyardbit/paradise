@@ -23,7 +23,6 @@ def kind_of(t: Tree) -> int:
         case Let(_, _, _, _):
             return IS_LET
 
-# How many terms are directly inside `t`.
 def child_count(t: Tree) -> int:
     match t:
         case App(_, _):
@@ -60,7 +59,6 @@ def child(t: Tree, i: int) -> Tree:
         case _:
             return t
 
-# `t` with `new` for the term at place `i` directly inside it.
 def with_child(t: Tree, i: int, new: Tree) -> Tree:
     match t:
         case App(f, a):
@@ -84,7 +82,6 @@ def with_child(t: Tree, i: int, new: Tree) -> Tree:
         case _:
             return t
 
-# How many terms `t` is made of, itself included.
 def size(t: Tree) -> int:
     diverges
     n = 1
@@ -92,7 +89,6 @@ def size(t: Tree) -> int:
         n += size(child(t, i))
     return n
 
-# The term number `k` in `t`, where `t` itself is number 0 and each term comes before what is inside it.
 def get_at(t: Tree, k: int) -> Tree:
     diverges
     left = k - 1
@@ -208,7 +204,6 @@ def show_sort(level: int, mut out: list[u8]):
             out.append(" ")
             say_int(out, level - 1)
 
-# Text for a syntax tree. `tight` is 1 where a binder needs brackets and 2 where an application does.
 def show(ns: Names, t: Tree, tight: int, mut out: list[u8]):
     diverges
     match t:
@@ -298,7 +293,6 @@ def show_decl(ns: Names, d: Decl, mut out: list[u8]):
         say(out, " := ")
         show(ns, d.value, 0, out)
     for c in d.ctors:
-        # A constructor's full name starts with its type's name and a dot.
         full = ns.all[c.name].copy()
         say(out, "\n| ")
         say(out, full[len(ns.all[d.name]) + 1:len(full)])
@@ -306,12 +300,11 @@ def show_decl(ns: Names, d: Decl, mut out: list[u8]):
         say(out, " : ")
         show(ns, c.type, 0, out)
 
-# What the files given have to offer: terms to borrow, names to try, and the names of inductive types.
 class Corpus:
     pool: list[Tree]
     names: list[int]
     types: list[int]
-    x: int                           # the name `x`, for binders that need one
+    x: int
 
 M_BORROW = 0
 M_LOCAL = 1
@@ -365,14 +358,12 @@ def inlined(old: Tree) -> Tree:
         case _:
             return old
 
-# The recursor of the inductive type `type`, computing into `Sort(level)`.
 def recursor(mut ns: Names, type: int, level: int) -> Tree:
     full = ns.all[type].copy()
     say(full, ".rec")
     id = intern(ns, full)
     return Tree.Rec(id, type, level)
 
-# `t` with one random change.
 def mutate(mut rng: Rng, mut ns: Names, cp: Corpus, t: Tree) -> Tree:
     diverges
     at = rng.below(size(t))
@@ -466,7 +457,6 @@ def copy_binders(bs: list[Binder]) -> list[Binder]:
 def copy_ctor(c: Ctor) -> Ctor:
     return Ctor(c.name, copy_binders(c.binders), c.type, c.pos, c.ok)
 
-# A definition or a theorem with one random change.
 def mutate_definition(mut rng: Rng, mut ns: Names, cp: Corpus, d: Decl) -> Decl:
     diverges
     out = Decl(d.kind, d.name, copy_binders(d.binders), d.type, d.value, [], d.pos, True)
@@ -488,13 +478,11 @@ def mutate_definition(mut rng: Rng, mut ns: Names, cp: Corpus, d: Decl) -> Decl:
         out.value = value
     return out
 
-# An inductive type with one random change.
 def mutate_inductive(mut rng: Rng, mut ns: Names, cp: Corpus, d: Decl) -> Decl:
     diverges
     out = Decl(d.kind, d.name, copy_binders(d.binders), d.type, d.value, [], d.pos, True)
     count = len(d.ctors)
     part = rng.below(100)
-    # Which of the old constructors the new ones are, in order.
     order: list[int] = []
     for i in range(count):
         order.append(i)
@@ -548,14 +536,12 @@ def mutate_inductive(mut rng: Rng, mut ns: Names, cp: Corpus, d: Decl) -> Decl:
         out.ctors.append(c)
     return out
 
-# What the made-up inductive type `T` is built from.
 class Shape:
-    t: int                           # the names `T` and `P`
+    t: int
     p: int
     params: list[int]
     indices: int
 
-# The type `T` with its arguments, of which a few are wrong.
 def own(mut rng: Rng, sh: Shape, scope: list[int]) -> Tree:
     diverges
     args: list[Tree] = []
@@ -581,7 +567,6 @@ def own(mut rng: Rng, sh: Shape, scope: list[int]) -> Tree:
         t = Tree.App(t, a)
     return t
 
-# A type, most of the time.
 def small(mut rng: Rng, sh: Shape, scope: list[int], depth: int) -> Tree:
     diverges
     r = rng.below(100)
@@ -612,8 +597,6 @@ def numbered(mut ns: Names, first: list[u8], n: int) -> int:
     id = intern(ns, s)
     return id
 
-# An inductive type made of sorts, arrows, its parameters and itself. About half of them break a rule:
-# strict positivity, the universe limit, or the shape of a constructor.
 def random_inductive(mut rng: Rng, mut ns: Names) -> Decl:
     diverges
     t = intern(ns, "T")
@@ -653,7 +636,6 @@ def random_inductive(mut rng: Rng, mut ns: Names) -> Decl:
         which = rng.below(len(counts))
         for j in range(counts[which]):
             if rng.chance(30):
-                # An argument with a name, which later arguments can use if it is a type.
                 x = numbered(ns, "X", j)
                 domain = Tree.Sort(0)
                 if rng.chance(70):
@@ -680,7 +662,6 @@ def random_inductive(mut rng: Rng, mut ns: Names) -> Decl:
         counts = [0, 1, 1, 2, 2, 3]
     return out
 
-# A declaration to change, the file it is from, and how much of that file's text comes before it.
 class Case:
     decl: Decl
     file: int
@@ -695,7 +676,6 @@ def add_pool(ns: Names, t: Tree, mut cp: Corpus):
         if len(shown) < 200:
             cp.pool.append(part)
 
-# Reads the declarations of a file. Its text as this program writes it goes into `shown`.
 def load(path: list[u8], file: int, mut ns: Names, mut cp: Corpus, mut cases: list[Case], mut shown: list[u8]) -> bool:
     diverges
     text: list[u8] = []
@@ -736,7 +716,6 @@ SAYS_NO = 1
 GAVE_UP = 2
 BROKE = 3
 
-# What a checker makes of the proofs in the file at `path`, of which only the last can be wrong.
 def ask(program: list[u8], path: list[u8], seconds: int, megabytes: int, second: bool, mut printed: list[u8]) -> int:
     status = start([program.copy(), "check".copy(), path.copy()], printed, seconds, megabytes)
     if status == 0 and proof_success(printed, second):
@@ -746,7 +725,6 @@ def ask(program: list[u8], path: list[u8], seconds: int, megabytes: int, second:
             return SAYS_NO
         if not second and starts_with(printed, "error: ") and ends_with(printed, "\n1 errors\n"):
             return SAYS_NO
-    # Running out of time, memory or stack is giving up, which is allowed. It is never an answer.
     if status == -2 or status == 134:
         return GAVE_UP
     return BROKE
@@ -768,7 +746,6 @@ def main() -> int:
     kernel = "build/kernel".copy()
     second = "build/second".copy()
     scratch = "build/fuzz.proof".copy()
-    # A program built with the address sanitizer can't run under a memory limit.
     megabytes = 2048
     paths: list[list[u8]] = []
     i = 0
@@ -826,7 +803,6 @@ def main() -> int:
     whole: list[u8] = []
     for round in range(count):
         pick = rng.below(len(cases))
-        # How much of the file that the declaration is from comes before it.
         before = 0
         mutant = cases[pick].decl.copy()
         if rng.chance(15):
@@ -847,8 +823,6 @@ def main() -> int:
         if len(text) > 20000:
             skipped += 1
         else:
-            # What was written must read back as the same declaration, unless it can't be read at all.
-            # That checks this program's writing and the second checker's reading against each other.
             toks: list[Token] = []
             tokens(text, toks)
             p = Reader(text.copy(), toks, 0, False, [])
@@ -862,7 +836,6 @@ def main() -> int:
                 print("FAIL  this reads back as a different declaration:")
                 write(text)
                 print("\n")
-            # One list is used again each time, because stage 0 never frees memory.
             while len(whole) > 0:
                 decreases len(whole)
                 whole.pop()

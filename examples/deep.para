@@ -1,4 +1,3 @@
-# Recursion a million calls deep, which needs more stack than a program usually gets.
 # prints: 500000500000
 
 def sum_to(n: int) -> int:

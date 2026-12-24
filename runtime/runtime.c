@@ -1,4 +1,3 @@
-// Paradise runtime. Everything is static, so clang drops whatever a program doesn't use.
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -13,7 +12,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-// No list may exceed this many elements. The verifier assumes it, and pd_grow enforces it.
 #define PD_MAX_LEN ((int64_t)1 << 48)
 
 #define PD_LIST(T, L) struct L { T *d; int64_t n, cap; };
@@ -92,7 +90,6 @@ __attribute__((noinline)) static void *pd_grow(void *d, int64_t *cap, size_t siz
     if (pd_l->n == pd_l->cap) pd_l->d = pd_grow(pd_l->d, &pd_l->cap, sizeof *pd_l->d); \
     pd_l->d[pd_l->n++] = pd_x; } while (0)
 
-// Python's floor division. The divisor is proven non-zero, and the quotient proven to fit.
 static inline int64_t pd_fdiv(int64_t a, int64_t b) { int64_t q = a / b; return q - (a % b != 0 && (a < 0) != (b < 0)); }
 static inline int64_t pd_fmod(int64_t a, int64_t b) { int64_t r = a % b; return r + (r != 0 && (r < 0) != (b < 0) ? b : 0); }
 
@@ -115,7 +112,6 @@ static L_u8 pd_read_input(void) {
     return r;
 }
 
-// Paths and arguments are byte lists, so they need a terminating NUL for the system.
 static char *pd_cstr(L_u8 s) {
     char *p = pd_alloc(s.n + 1, 1);
     if (s.n) memcpy(p, s.d, (size_t)s.n);
@@ -149,7 +145,6 @@ static int pd_name_order(const void *a, const void *b) {
     return c ? c : (x->n > y->n) - (x->n < y->n);
 }
 
-// The names of what is in a directory, in order, without `.` and `..`. False if it can't be read.
 static bool pd_list_dir(L_u8 path, L_L_u8 *out) {
     char *p = pd_cstr(path);
     DIR *dir = opendir(p);
@@ -177,10 +172,6 @@ static bool pd_list_dir(L_u8 path, L_L_u8 *out) {
     return true;
 }
 
-// Runs argv[0] from PATH with stdin from /dev/null, and collects its stdout.
-// Returns its exit status, which is 127 if there is no such program, or -1 if it was killed.
-// The program may use `seconds` of processor time and `megabytes` of memory at most, where 0 means any
-// amount. If it is stopped for using more time, the result is -2.
 static int64_t pd_run_within(L_L_u8 argv, L_u8 *out, int64_t seconds, int64_t megabytes) {
     int fds[2], st;
     pd_flush();
@@ -226,9 +217,6 @@ static int64_t pd_run_within(L_L_u8 argv, L_u8 *out, int64_t seconds, int64_t me
 
 static int64_t pd_run(L_L_u8 argv, L_u8 *out) { return pd_run_within(argv, out, 0, 0); }
 
-// The program runs on a large stack of its own, because syntax trees and proofs make for deep recursion.
-// Below it is a stretch of memory that can't be touched. Running into that ends the program the way
-// running out of memory does, instead of crashing it.
 #ifndef PD_STACK
 #define PD_STACK ((size_t)1 << 30)
 #endif
@@ -242,7 +230,6 @@ static void pd_fault(int sig, siginfo_t *info, void *context) {
     char *at = (char *)info->si_addr;
     (void)context;
     if (pd_guard && at >= pd_guard && at < pd_guard + PD_GUARD) pd_die("out of stack\n");
-    // Anything else is a bug in the compiler: let it crash the usual way.
     signal(sig, SIG_DFL);
 }
 
@@ -250,7 +237,6 @@ static void *pd_thread(void *arg) {
     stack_t ss = {0}, before;
     struct sigaction sa;
     (void)arg;
-    // The handler needs a stack of its own, since it runs when this one is used up.
     ss.ss_sp = pd_signal_stack;
     ss.ss_size = sizeof pd_signal_stack;
     sigaltstack(&ss, &before);
@@ -266,7 +252,6 @@ static void *pd_thread(void *arg) {
 }
 
 static int pd_start(void) {
-    // Take the biggest stack the system will give, down to the size of an ordinary one.
     for (size_t size = PD_STACK; size >= ((size_t)8 << 20); size /= 4) {
         char *p = mmap(NULL, PD_GUARD + size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
         pthread_attr_t attr;

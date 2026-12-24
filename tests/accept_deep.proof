@@ -1,5 +1,3 @@
-# Computations that go deep: comparing these numbers takes recursion tens of thousands of calls deep.
-
 def Num : Type 1 := (A : Type) -> (A -> A) -> A -> A
 def zero : Num := fun (A : Type) (f : A -> A) (x : A) => x
 def succ (n : Num) : Num := fun (A : Type) (f : A -> A) (x : A) => f (n A f x)

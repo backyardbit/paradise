@@ -1,7 +1,5 @@
-# The command line: `paradise check FILE...`
-
 class Source:
-    text: list[u8]       # every file, one after another
+    text: list[u8]
     names: list[list[u8]]
     starts: list[int]
 
@@ -59,7 +57,6 @@ def check_command(src: Source) -> int:
         show_error(src, parsed.err, parsed.err + 1, parsed.msg)
         return 1
     ck = check_program(parsed.ast, parsed.root)
-    # In source order: repeatedly show the first error that hasn't been shown.
     last = -1
     for round in range(len(ck.errors)):
         best = -1

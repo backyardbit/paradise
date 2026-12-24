@@ -1,6 +1,3 @@
-# Every line marked `#!` must be rejected with a message containing that text, and no other line may be.
-# A rejected declaration doesn't exist afterwards, so nothing here builds on one.
-
 def id (A : Type) (x : A) : A := x
 def id_1 (A : Type 1) (x : A) : A := x
 def Eq (A : Type) (a b : A) : Prop := (P : A -> Prop) -> P a -> P b
@@ -10,8 +7,6 @@ theorem refl_1 (A : Type 1) (a : A) : Eq_1 A a a := fun (P : A -> Prop) (h : P a
 def True : Prop := (P : Prop) -> P -> P
 def False : Prop := (P : Prop) -> P
 theorem trivial : True := fun (P : Prop) (p : P) => p
-
-# ---- Universes: no type contains itself, and nothing moves between universes
 
 def type_in_type : Type := Type                                   #! to have type `Type`, but its type is `Type 1`
 def type_in_type_1 : Type 1 := Type 1                             #! to have type `Type 1`, but its type is `Type 2`
@@ -34,15 +29,12 @@ def level_too_large : Type 1000001 := Type 1000000                #! this univer
 def level_much_too_large : Type := Type 99999999999999999999999999999999      #! this universe level is too large
 def level_at_the_limit : Type := Type 999999                      #! but its type is `Type 1000000`
 
-# Girard's paradox needs a type of all types' operations that is itself a small type.
 def U : Type := (X : Type) -> (((X -> Prop) -> Prop) -> X) -> (X -> Prop) -> Prop      #! but its type is `Type 1`
 def U_1 : Type 1 := (X : Type) -> (((X -> Prop) -> Prop) -> X) -> (X -> Prop) -> Prop
 def sigma (s : U_1) : (U_1 -> Prop) -> Prop := s U_1 (fun (t : (U_1 -> Prop) -> Prop) => t)     #! expected `U_1` to have type `Type`, but its type is `Type 1`
 
 theorem states_a_type : Type 1 := Type                            #! a theorem must state a proposition, but `Type 1` is in `Type 2`
 theorem states_data (A : Type) : A -> A := fun (x : A) => x       #! a theorem must state a proposition
-
-# ---- Terms that have no type
 
 def applies_a_value (A : Type) (a : A) : A := a a                 #! `a` has type `A`, which isn't a function type
 def applies_a_sort : Type 1 := Type Type                          #! `Type` has type `Type 1`, which isn't a function type
@@ -72,7 +64,6 @@ def other_domain (A B C : Type) (f : A -> C) : B -> C := f                #! to 
 def other_parameter (A B C : Type) (c : C) : A -> C := fun (x : B) => c   #! takes a `B`, but a function that takes a `A` is expected
 def other_result (A B C : Type) (f : A -> B) : A -> C := f                #! to have type `A -> C`, but its type is `A -> B`
 
-# Variables must not be confused with each other, however the binders nest.
 def swapped_in_type (A : Type) (R : A -> A -> Type) (f : (x : A) -> (y : A) -> R x y) : (x : A) -> (y : A) -> R y x := f          #! to have type
 def inner_for_outer (P : Prop) (R : Prop -> Prop -> Type) (f : (Q : Prop) -> R Q P) : (Q : Prop) -> R Q Q := f                    #! to have type
 def outer_for_inner (P : Prop) (R : Prop -> Prop -> Type) (f : (Q : Prop) -> R Q Q) : (Q : Prop) -> R Q P := f                    #! to have type
@@ -81,8 +72,6 @@ def function_captures (A : Type) (a : A) (R : (A -> A) -> Type) (r : R (fun (x :
 def function_captures_deep (A : Type) (R : (A -> A -> A) -> Type) (r : R (fun (x y : A) => x)) : R (fun (x y : A) => y) := r     #! to have type
 def let_captures (A : Type) (a b : A) (R : A -> Type) (r : R (let c : A := a in b)) : R a := r                                   #! to have type `R a`, but its type is `R b`
 def under_let (A : Type) (a : A) (R : (A -> A) -> Type) (r : R (fun (x : A) => let y : A := a in x)) : R (fun (x : A) => a) := r   #! to have type
-
-# ---- Things that are not equal by definition
 
 theorem two_values (A : Type) (a b : A) : Eq A a b := refl A a            #! but its type is `(P : A -> Prop) -> P a -> P a`
 theorem two_functions (A : Type) (f g : A -> A) : Eq (A -> A) f g := refl (A -> A) f      #! P f -> P f
@@ -96,13 +85,10 @@ theorem argument_order (A : Type) (f : A -> A -> A) : Eq (A -> A -> A) f (fun (x
 theorem function_types (A B : Type) : Eq_1 Type (A -> B) (B -> A) := refl_1 Type (A -> B)       #! to have type
 theorem dependent_types (A : Type) (B : A -> Type) (a b : A) : Eq_1 Type (B a) (B b) := refl_1 Type (B a)          #! to have type
 
-# Only proofs are interchangeable. Data isn't, and neither are functions that return data.
 theorem data_from_proofs (P : Prop) (A : Type) (f g : P -> A) : Eq (P -> A) f g := refl (P -> A) f                #! to have type
 theorem data_next_to_proofs (A : Type) (P : Prop) (f : P -> A -> A) (p : P) (a b : A) : Eq A (f p a) (f p b) := refl A (f p a)     #! to have type
 theorem proofs_of_two_propositions (P Q : Prop) (R : P -> Prop) (p : P) (q : Q) (h : R p) : R q := h              #! expected `q` to have type `P`, but its type is `Q`
 theorem a_proposition_is_not_a_proof (R : Prop -> Prop) (h : R True) : R False := h      #! expected `h` to have type `R ((P : Prop) -> P)`, but its type is `R ((P : Prop) -> P -> P)`
-
-# ---- Arithmetic that is false
 
 def Num : Type 1 := (A : Type) -> (A -> A) -> A -> A
 def zero : Num := fun (A : Type) (f : A -> A) (x : A) => x
@@ -116,7 +102,6 @@ theorem zero_is_one : Eq_1 Num zero (succ zero) := refl_1 Num zero              
 theorem add_commutes_by_computation (m n : Num) : Eq_1 Num (add m n) (add n m) := refl_1 Num (add m n)     #! to have type
 theorem five_is_four : Eq_1 Num (let n : Num := five in n) four := refl_1 Num five        #! to have type
 
-# A proposition that comes out of a variable is not a proof, and neither is data that does.
 theorem computed_propositions_differ (X : (U : Type) -> U) (R : Prop -> Prop) (r : R (X Prop)) : R True := r   #! but its type is `R (X Prop)`
 theorem computed_data_differs (X : (U : Type 1) -> U) (R : X Type -> Prop) (a b : X Type) (r : R a) : R b := r   #! to have type `R b`, but its type is `R a`
 theorem applied_propositions_differ (X : (U : Type) -> U) (R : Prop -> Prop) (r : R (X (Prop -> Prop) True)) : R (X (Prop -> Prop) (X Prop)) := r   #! to have type

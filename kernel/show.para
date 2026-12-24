@@ -1,6 +1,3 @@
-# Terms as text, for error messages. Nothing here is trusted.
-
-# The names of the variables in scope and their types, nearest first.
 enum Scope:
     Empty
     Bind(name: int, type: Value, rest: Scope)
@@ -48,7 +45,6 @@ def put_sort(mut out: list[u8], level: int):
         put(out, "Type ")
         put_int(out, level - 1)
 
-# `tight` is 0 where anything fits, 1 where a binder needs brackets, and 2 where an application does too.
 def put_term(mut out: list[u8], names: list[list[u8]], ds: list[Decl], scope: Scope, t: Term, tight: int):
     diverges
     match t:

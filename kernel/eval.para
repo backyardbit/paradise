@@ -1,48 +1,38 @@
-# Evaluation and conversion.
-#
-# A term is evaluated in an environment that gives each of its variables a value. Evaluation unfolds
-# definitions and `let` and applies functions, but it stops at binders: a function is kept as its body
-# together with its environment. To look under a binder, give it a fresh variable.
-#
-# Only terms that have passed the type checker may be evaluated. Anything else can loop.
-
 enum Value:
-    Bad                              # from a term that should never have been evaluated. Equal to nothing
+    Bad
     Sort(level: int)
     Pi(name: int, env: Env, domain: Term, body: Term)
     Lam(name: int, env: Env, domain: Term, body: Term)
-    Rigid(head: Head, args: list[Value])     # something that can't compute, applied to arguments
+    Rigid(head: Head, args: list[Value])
 
 enum Head:
-    Var(level: int, name: int, type: Value)  # counted from the outermost binder, which is 0
-    Const(id: int)                           # an inductive type, a constructor, or a proof, which is never unfolded
-    Rec(ind: int, level: int)                # a recursor that is waiting for a constructor
+    Var(level: int, name: int, type: Value)
+    Const(id: int)
+    Rec(ind: int, level: int)
 
 enum Env:
     Empty
     Bind(value: Value, rest: Env)
 
 D_DEF = 0
-D_IND = 1                            # an inductive type
-D_CTOR = 2                           # a constructor
+D_IND = 1
+D_CTOR = 2
 
 class Decl:
     name: int
     kind: int
     type: Term
     type_value: Value
-    value: Value                     # what the name evaluates to
-    proof: bool                      # whether its type is a proposition
-    ind: int                         # constructor: its inductive type. Inductive type: itself
-    params: int                      # how many parameters the inductive type has
-    indices: int                     # inductive type: how many indices
-    level: int                       # inductive type: the level of the sort it is in
-    ctors: int                       # inductive type: how many constructors, which are the declarations
-                                     # right after it. -1 until they have all been checked
-    fields: int                      # constructor: how many arguments after the parameters
-    rule: Term                       # constructor: what the recursor computes to on it. `make_rule` says more
-    rec: Term                        # inductive type: its recursor's type, with `Sort(-1)` where the sort
-                                     # that the recursor computes into goes
+    value: Value
+    proof: bool
+    ind: int
+    params: int
+    indices: int
+    level: int
+    ctors: int
+    fields: int
+    rule: Term
+    rec: Term
 
 def lookup(env: Env, index: int) -> Value:
     e = env
@@ -99,10 +89,6 @@ def apply(ds: list[Decl], f: Value, a: Value) -> Value:
         case _:
             return Value.Bad
 
-# The recursor of `ind` applied to `args`: its parameters, the motive, a case for each constructor, the
-# indices, and then the value to take apart. Once that value is a constructor applied to its fields,
-# the result is that constructor's case, applied to the fields and to the results for the fields that
-# are themselves of the inductive type.
 def reduce(ds: list[Decl], ind: int, level: int, args: list[Value]) -> Value:
     diverges
     if not 0 <= ind < len(ds):
@@ -122,8 +108,6 @@ def reduce(ds: list[Decl], ind: int, level: int, args: list[Value]) -> Value:
                     if 0 <= which < d.ctors and id < len(ds):
                         c = ds[id]
                         if c.kind == D_CTOR and c.ind == ind and len(fields) == d.params + c.fields:
-                            # The rule's variables are the parameters, the recursor with everything up to
-                            # its cases, this constructor's case, and the fields.
                             env = Env.Empty
                             for i in range(d.params):
                                 env = Env.Bind(args[i], env)
@@ -138,7 +122,6 @@ def reduce(ds: list[Decl], ind: int, level: int, args: list[Value]) -> Value:
             pass
     return Value.Rigid(Head.Rec(ind, level), args.copy())
 
-# `t` with `Sort(level)` in place of the placeholder `Sort(-1)`.
 def with_level(t: Term, level: int) -> Term:
     diverges
     match t:
@@ -157,14 +140,12 @@ def with_level(t: Term, level: int) -> Term:
         case _:
             return t
 
-# The type of the recursor of `ind` that computes into `Sort(level)`.
 def rec_type(ds: list[Decl], ind: int, level: int) -> Term:
     diverges
     if not 0 <= ind < len(ds) or ds[ind].kind != D_IND or ds[ind].ctors < 0:
         return Term.Const(-1)
     return with_level(ds[ind].rec, level)
 
-# The type of a variable, constant or recursor.
 def head_type(ds: list[Decl], head: Head) -> Value:
     diverges
     match head:
@@ -177,7 +158,6 @@ def head_type(ds: list[Decl], head: Head) -> Value:
         case Rec(ind, level):
             return eval(ds, Env.Empty, rec_type(ds, ind, level))
 
-# The type of `head` applied to `args`.
 def rigid_type(ds: list[Decl], head: Head, args: list[Value]) -> Value:
     diverges
     t = head_type(ds, head)
@@ -189,13 +169,10 @@ def rigid_type(ds: list[Decl], head: Head, args: list[Value]) -> Value:
                 return Value.Bad
     return t
 
-# Whether the type `t` is a proposition, which means that its own type is `Prop`.
-# `size` is the number of variables in scope, here and below.
 def is_prop(ds: list[Decl], size: int, t: Value) -> bool:
     diverges
     match t:
         case Pi(name, env, domain, body):
-            # A function type is a proposition exactly when its results are.
             x = fresh(size, name, eval(ds, env, domain))
             return is_prop(ds, size + 1, eval(ds, Env.Bind(x, env), body))
         case Rigid(head, args):
@@ -207,8 +184,6 @@ def is_prop(ds: list[Decl], size: int, t: Value) -> bool:
         case _:
             return False
 
-# Whether `v` is a proof, which means that its type is a proposition. The head of `v` decides it,
-# because a function is a proof exactly when its results are.
 def is_proof(ds: list[Decl], size: int, v: Value) -> bool:
     diverges
     match v:
@@ -222,7 +197,6 @@ def is_proof(ds: list[Decl], size: int, v: Value) -> bool:
                 case Const(id):
                     return 0 <= id < len(ds) and ds[id].proof
                 case Rec(_, level):
-                    # A recursor's results are in the sort it computes into.
                     return level == 0
         case _:
             return False
@@ -248,18 +222,14 @@ def same_head(a: Head, b: Head) -> bool:
                 case _:
                     return False
 
-# Whether `a` and `b` are equal by definition. They must have the same type, or both be types.
-# Any two proofs of one proposition are equal.
 def conv(ds: list[Decl], size: int, a: Value, b: Value) -> bool:
     diverges
     if same(ds, size, a, b):
         return True
     return is_proof(ds, size, a) and is_proof(ds, size, b)
 
-# Equal without looking at whether they are proofs, though their parts still may be.
 def same(ds: list[Decl], size: int, a: Value, b: Value) -> bool:
     diverges
-    # A function equals anything that gives equal results: `f` and `fun x => f x` are the same.
     match a:
         case Lam(name, env, domain, body):
             d = eval(ds, env, domain)
@@ -310,7 +280,6 @@ def same(ds: list[Decl], size: int, a: Value, b: Value) -> bool:
         case _:
             return False
 
-# Turns a value back into a term in a scope of `size` variables, computing under every binder.
 def quote(ds: list[Decl], size: int, v: Value) -> Term:
     diverges
     match v:

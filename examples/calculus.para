@@ -1,4 +1,3 @@
-# The simply typed lambda calculus, with variables counted from the nearest binder.
 # prints: \int. \int -> int. (#0 #1)
 # prints: type: int -> (int -> int) -> int
 # prints: after one step: \int -> int. (#0 5)
@@ -54,7 +53,6 @@ def apply(f: Checked, a: Checked) -> Checked:
                                 return Checked.Ok(y)
                             return Checked.Bad("the argument's type doesn't match")
 
-# Replaces variable `depth` with the closed term `by`.
 def subst(t: Term, depth: int, by: Term) -> Term:
     match t:
         case Num(_):
@@ -121,7 +119,6 @@ def report(t: Term):
             print("no type:", why)
 
 def main():
-    # Takes a number and a function, and applies the function to the number.
     fn = Type.Arrow(Type.Int, Type.Int)
     flip = Term.Lam(Type.Int, Term.Lam(fn, Term.App(Term.Var(0), Term.Var(1))))
     show(flip)

@@ -1,17 +1,15 @@
-# Universe levels above this are rejected, so that arithmetic on them can't overflow.
 MAX_LEVEL = 1000000
 
 enum Term:
-    Var(index: int)                  # counted from the nearest binder, which is 0
-    Sort(level: int)                 # 0 is `Prop`, and n + 1 is `Type n`
-    Const(id: int)                   # which declaration
-    Rec(ind: int, level: int)        # the recursor of an inductive type, computing into `Sort(level)`
+    Var(index: int)
+    Sort(level: int)
+    Const(id: int)
+    Rec(ind: int, level: int)
     Pi(name: int, domain: Term, body: Term)
     Lam(name: int, domain: Term, body: Term)
     App(fn: Term, arg: Term)
     Let(name: int, type: Term, value: Term, body: Term)
 
-# Whether the variable `index` binders out is used in `t`.
 def mentions(t: Term, index: int) -> bool:
     diverges
     match t:
@@ -32,7 +30,6 @@ def mentions(t: Term, index: int) -> bool:
         case Let(_, type, value, body):
             return mentions(type, index) or mentions(value, index) or mentions(body, index + 1)
 
-# Puts `body` inside binders, as a function or as a function type.
 def wrap(names: list[int], domains: list[Term], body: Term, function: bool) -> Term:
     t = body
     for i in range(len(names) - 1, -1, -1):

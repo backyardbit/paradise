@@ -1,9 +1,7 @@
-# The typing rules. A declaration joins the others only if all of it passes.
-
 class Kernel:
     decls: list[Decl]
     names: list[list[u8]]
-    failed: bool                     # whether the declaration being checked has been rejected
+    failed: bool
     why: list[u8]
 
     def fail(mut self, msg: list[u8]):
@@ -11,7 +9,6 @@ class Kernel:
             self.failed = True
             self.why = msg.copy()
 
-# The number that stands for a name. Equal names get equal numbers.
 def intern(mut k: Kernel, s: list[u8]) -> int:
     for i in range(len(k.names)):
         if k.names[i] == s:
@@ -19,7 +16,6 @@ def intern(mut k: Kernel, s: list[u8]) -> int:
     k.names.append(s.copy())
     return len(k.names) - 1
 
-# The variables in scope: their values, which are themselves unless `let` defined them, and their types.
 class Ctx:
     env: Env
     scope: Scope
@@ -31,7 +27,6 @@ def bind(c: Ctx, name: int, type: Value) -> Ctx:
 def define(c: Ctx, name: int, value: Value, type: Value) -> Ctx:
     return Ctx(Env.Bind(value, c.env), Scope.Bind(name, type, c.scope), c.size + 1)
 
-# An error made of fixed text around a term and up to two types.
 def complain(mut k: Kernel, c: Ctx, a: list[u8], t: Term, b: list[u8], x: Value, d: list[u8], y: Value, e: list[u8]):
     diverges
     if k.failed:
@@ -47,7 +42,6 @@ def complain(mut k: Kernel, c: Ctx, a: list[u8], t: Term, b: list[u8], x: Value,
         put(m, e)
     k.fail(m)
 
-# The type of `t`. After an error the result means nothing, so callers must look at `k.failed`.
 def infer(mut k: Kernel, c: Ctx, t: Term) -> Value:
     diverges
     match t:
@@ -73,8 +67,6 @@ def infer(mut k: Kernel, c: Ctx, t: Term) -> Value:
             if not 0 <= level <= MAX_LEVEL:
                 k.fail("this universe level is too large")
                 return Value.Bad
-            # A proof says nothing about how it was made, so only another proof may depend on that.
-            # A proposition without constructors has no proofs to take apart, so anything follows.
             if k.decls[ind].level == 0 and level != 0 and k.decls[ind].ctors > 0:
                 m: list[u8] = []
                 put(m, "`")
@@ -94,7 +86,6 @@ def infer(mut k: Kernel, c: Ctx, t: Term) -> Value:
             to_level = infer_sort(k, bind(c, name, eval(k.decls, c.env, domain)), body)
             if k.failed:
                 return Value.Bad
-            # A function type whose results are proofs is a proposition, whatever it takes.
             if to_level == 0:
                 return Value.Sort(0)
             return Value.Sort(max(from_level, to_level))
@@ -126,7 +117,6 @@ def infer(mut k: Kernel, c: Ctx, t: Term) -> Value:
                 return Value.Bad
             return infer(k, inner, body)
 
-# The level of the sort that the type `t` is in.
 def infer_sort(mut k: Kernel, c: Ctx, t: Term) -> int:
     diverges
     ty = infer(k, c, t)
@@ -139,7 +129,6 @@ def infer_sort(mut k: Kernel, c: Ctx, t: Term) -> int:
             complain(k, c, "expected a type, but `", t, "` has type `", ty, "`", ty, "")
             return 0
 
-# The scope inside `let name : type := value`.
 def let_ctx(mut k: Kernel, c: Ctx, name: int, type: Term, value: Term) -> Ctx:
     diverges
     infer_sort(k, c, type)
@@ -151,7 +140,6 @@ def let_ctx(mut k: Kernel, c: Ctx, name: int, type: Term, value: Term) -> Ctx:
         return c
     return define(c, name, eval(k.decls, c.env, value), tv)
 
-# Checks that `t` has type `want`.
 def check_term(mut k: Kernel, c: Ctx, t: Term, want: Value):
     diverges
     match t:
@@ -185,7 +173,6 @@ def check_term(mut k: Kernel, c: Ctx, t: Term, want: Value):
     if not conv(k.decls, c.size, got, want):
         complain(k, c, "expected `", t, "` to have type `", want, "`, but its type is `", got, "`")
 
-# Adds `name : type := value`. A theorem must state a proposition.
 def add_definition(mut k: Kernel, name: int, type: Term, value: Term, theorem: bool):
     diverges
     top = Ctx(Env.Empty, Scope.Empty, 0)
@@ -199,7 +186,6 @@ def add_definition(mut k: Kernel, name: int, type: Term, value: Term, theorem: b
     check_term(k, top, value, tv)
     if k.failed:
         return
-    # Proofs are never unfolded: any two proofs of one proposition are equal anyway.
     v = Value.Rigid(Head.Const(len(k.decls)), [])
     if level != 0:
         v = eval(k.decls, Env.Empty, value)

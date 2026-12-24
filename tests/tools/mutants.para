@@ -1,4 +1,3 @@
-# A file of kernel/, the text to replace in it, and what to put there. The text must occur exactly once.
 class Bug:
     file: list[u8]
     old: list[u8]
@@ -8,35 +7,28 @@ def bug(mut out: list[Bug], file: list[u8], old: list[u8], new: list[u8]):
     out.append(Bug(file.copy(), old.copy(), new.copy()))
 
 def bugs(mut out: list[Bug]):
-    # Universes
     bug(out, "check", "            return Value.Sort(max(from_level, to_level))", "            return Value.Sort(to_level)")
     bug(out, "check", "            if to_level == 0:\n                return Value.Sort(0)\n", "")
     bug(out, "check", "            return Value.Sort(level + 1)", "            return Value.Sort(level)")
     bug(out, "check", "    if theorem and level != 0:", "    if False:")
-    # Typing
     bug(out, "check", "                    check_term(k, c, arg, eval(k.decls, env, domain))\n", "                    infer(k, c, arg)\n")
     bug(out, "check", "                    if not conv(k.decls, c.size, d, wd):", "                    if False:")
     bug(out, "check", "    return define(c, name, eval(k.decls, c.env, value), tv)", "    return bind(c, name, tv)")
     bug(out, "check", "    if not conv(k.decls, c.size, got, want):\n        complain", "    if not conv(k.decls, 0, got, want):\n        complain")
-    # Conversion
     bug(out, "eval", "                case Var(other, _, _):\n                    return level == other", "                case Var(other, _, _):\n                    return True")
     bug(out, "eval", "                    if not conv(ds, size, d, eval(ds, env2, domain2)):\n                        return False\n                    x = fresh(size, name, d)\n                    return conv(ds, size + 1, eval(ds, Env.Bind(x, env), body), eval(ds, Env.Bind(x, env2), body2))", "                    x = fresh(size, name, d)\n                    return conv(ds, size + 1, eval(ds, Env.Bind(x, env), body), eval(ds, Env.Bind(x, env2), body2))")
     bug(out, "eval", "            return conv(ds, size + 1, apply(ds, a, x), apply(ds, b, x))", "            return conv(ds, size, apply(ds, a, x), apply(ds, b, x))")
     bug(out, "eval", "                    x = fresh(size, name, d)\n                    return conv(ds, size + 1, eval(ds, Env.Bind(x, env), body), eval(ds, Env.Bind(x, env2), body2))", "                    x = fresh(size, name, d)\n                    return conv(ds, size, eval(ds, Env.Bind(x, env), body), eval(ds, Env.Bind(x, env2), body2))")
     bug(out, "eval", "        case Let(_, _, value, body):\n            return eval(ds, Env.Bind(eval(ds, env, value), env), body)", "        case Let(_, _, value, body):\n            return eval(ds, Env.Bind(eval(ds, env, value), Env.Empty), body)")
-    # What counts as a proof
     bug(out, "eval", "                case Sort(level):\n                    return level == 0\n", "                case Sort(level):\n                    return level <= 1\n")
     bug(out, "eval", "            x = fresh(size, name, eval(ds, env, domain))\n            return is_proof(ds, size + 1, eval(ds, Env.Bind(x, env), body))", "            return True")
     bug(out, "eval", "            x = fresh(size, name, eval(ds, env, domain))\n            return is_prop(ds, size + 1, eval(ds, Env.Bind(x, env), body))", "            return is_prop(ds, size, eval(ds, env, domain))")
-    # Names
     bug(out, "syntax", "            return Term.Var(len(p.scope) - 1 - i)", "            return Term.Var(i)")
     bug(out, "syntax", "        p.scope.append(-1)\n", "")
-    # Strict positivity
     bug(out, "inductive", "            if occurs(domain, ind, ind):\n                return SHAPE_NEGATIVE\n            return positive(body", "            return positive(body")
     bug(out, "inductive", "            if why == SHAPE_OTHER:\n                return SHAPE_NEGATIVE\n            return why", "            return SHAPE_OK")
     bug(out, "inductive", "                if occurs(domain, ind, ind):\n                    why = positive(", "                if False:\n                    why = positive(")
     bug(out, "inductive", "            return positive(body, ind, params, indices, size + 1)", "            return positive(body, ind, params, indices, size)")
-    # The shape of constructors
     bug(out, "inductive", "        if occurs(args[i], ind, ind):\n            return SHAPE_INDEX", "        if False:\n            return SHAPE_INDEX")
     bug(out, "inductive", "                if index != size - 1 - i:\n                    return SHAPE_PARAMS", "                if False:\n                    return SHAPE_PARAMS")
     bug(out, "inductive", "            case _:\n                return SHAPE_PARAMS", "            case _:\n                pass")
@@ -45,11 +37,9 @@ def bugs(mut out: list[Bug]):
     bug(out, "inductive", "    if shape != SHAPE_OK:\n        shape_error(k, ind, shape)\n        return\n", "")
     bug(out, "inductive", "    if occurs(type, ind + 1, len(k.decls)):", "    if False:")
     bug(out, "inductive", "    if level < 0:\n        k.fail(\"an inductive type must be declared", "    if False:\n        k.fail(\"an inductive type must be declared")
-    # Universes of inductive types
     bug(out, "inductive", "                if d.level != 0 and level > d.level:", "                if False:")
     bug(out, "inductive", "                if d.level != 0 and level > d.level:", "                if d.level != 0 and level > d.level + 1:")
     bug(out, "inductive", "                if d.level != 0 and level > d.level:", "                if d.level > 1 and level > d.level:")
-    # Recursors
     bug(out, "check", "            if k.decls[ind].level == 0 and level != 0 and k.decls[ind].ctors > 0:", "            if False:")
     bug(out, "check", "            if k.decls[ind].level == 0 and level != 0 and k.decls[ind].ctors > 0:", "            if k.decls[ind].level == 0 and level != 0 and k.decls[ind].ctors > 1:")
     bug(out, "check", "            if k.decls[ind].level == 0 and level != 0 and k.decls[ind].ctors > 0:", "            if k.decls[ind].level == 0 and level > 1 and k.decls[ind].ctors > 0:")
@@ -59,13 +49,11 @@ def bugs(mut out: list[Bug]):
     bug(out, "eval", "                    which = id - ind - 1\n", "                    which = 0\n")
     bug(out, "inductive", "        rule = Term.App(rule, Term.Var(fields - 1 - j))", "        rule = Term.App(rule, Term.Var(j))")
     bug(out, "inductive", "            rule = Term.App(rule, under(ds, size, types[j], xs[j], to, counts[j], d.params, True))", "            rule = Term.App(rule, Term.Var(fields - 1 - j))")
-    # Which inductive things are proofs
-    bug(out, "eval", "                    # A recursor's results are in the sort it computes into.\n                    return level == 0", "                    return True")
-    bug(out, "eval", "                    # A recursor's results are in the sort it computes into.\n                    return level == 0", "                    return False")
+    bug(out, "eval", "case Rec(_, level):\n                    return level == 0", "case Rec(_, level):\n                    return True")
+    bug(out, "eval", "case Rec(_, level):\n                    return level == 0", "case Rec(_, level):\n                    return False")
     bug(out, "inductive", "Value.Rigid(Head.Const(id), []), d.level == 0, ind, d.params, 0, 0, 0, fields, rule, Term.Sort(0)))", "Value.Rigid(Head.Const(id), []), True, ind, d.params, 0, 0, 0, fields, rule, Term.Sort(0)))")
     bug(out, "inductive", "Value.Rigid(Head.Const(id), []), d.level == 0, ind, d.params, 0, 0, 0, fields, rule, Term.Sort(0)))", "Value.Rigid(Head.Const(id), []), False, ind, d.params, 0, 0, 0, fields, rule, Term.Sort(0)))")
 
-# `s` with `new` in place of `old`, which is in it once.
 def replaced(s: list[u8], old: list[u8], new: list[u8]) -> list[u8]:
     at = find_part(s, old, 0)
     out = s[0:max(at, 0)]
@@ -73,7 +61,6 @@ def replaced(s: list[u8], old: list[u8], new: list[u8]) -> list[u8]:
     say(out, s[max(at, 0) + len(old):len(s)])
     return out
 
-# The first test file that the proof checker at `kernel` gets wrong, or nothing.
 def first_wrong(kernel: list[u8], accept: list[list[u8]], reject: list[list[u8]]) -> list[u8]:
     diverges
     for f in accept:

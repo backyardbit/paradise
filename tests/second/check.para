@@ -1,12 +1,9 @@
-# Terms have their variables as distances to their binders, and computing is done by substitution.
-# Whether a term is a proof is found by working out its type, and the type of its type.
-
 enum Term:
-    Var(index: int)                  # counted from the nearest binder, which is 0
+    Var(index: int)
     Sort(level: int)
-    Const(id: int)                   # which entry
-    Rec(ind: int, level: int)        # the recursor of the inductive type at that entry
-    Free(atom: int)                  # a variable without a binder yet, used to build terms
+    Const(id: int)
+    Rec(ind: int, level: int)
+    Free(atom: int)
     Pi(domain: Term, body: Term)
     Lam(domain: Term, body: Term)
     App(fn: Term, arg: Term)
@@ -20,23 +17,20 @@ class Entry:
     kind: int
     name: int
     type: Term
-    value: Term                      # a definition's value
-    ind: int                         # a constructor's inductive type
-    params: int                      # how many parameters an inductive type has
-    indices: int                     # and how many indices
-    level: int                       # the sort that an inductive type is in
-    fields: int                      # how many arguments a constructor takes after the parameters
-    ctors: list[int]                 # an inductive type's constructors
-    ready: bool                      # whether an inductive type has been given its constructors
-    rec: Term                        # an inductive type's recursor's type, with `Sort(-1)` for the sort
-                                     # that the recursor computes into
+    value: Term
+    ind: int
+    params: int
+    indices: int
+    level: int
+    fields: int
+    ctors: list[int]
+    ready: bool
+    rec: Term
 
-# The types of the variables in scope, nearest first.
 enum Ctx:
     Empty
     Bind(type: Term, rest: Ctx)
 
-# A variable without a binder, and its type.
 class Hole:
     atom: int
     type: Term
@@ -44,9 +38,9 @@ class Hole:
 class Checker:
     env: list[Entry]
     atoms: int
-    failed: bool                     # whether the declaration being checked has been rejected
+    failed: bool
     why: list[u8]
-    where: int                       # where in the text, or -1 for the start of the declaration
+    where: int
 
     def fail(mut self, why: str):
         if not self.failed:
@@ -121,7 +115,6 @@ def equal(a: Term, b: Term) -> bool:
                 case _:
                     return False
 
-# `t` with `n` binders added between it and the variables it doesn't bind itself.
 def lift(t: Term, n: int, cutoff: int) -> Term:
     diverges
     if n == 0:
@@ -142,7 +135,6 @@ def lift(t: Term, n: int, cutoff: int) -> Term:
         case _:
             return t
 
-# `t` with `s` for its variable `j`, which goes away.
 def subst(t: Term, s: Term, j: int) -> Term:
     diverges
     match t:
@@ -163,7 +155,6 @@ def subst(t: Term, s: Term, j: int) -> Term:
         case _:
             return t
 
-# Whether the inductive type `ind` or its recursor is used in `t`.
 def occurs(t: Term, ind: int) -> bool:
     diverges
     match t:
@@ -182,7 +173,6 @@ def occurs(t: Term, ind: int) -> bool:
         case _:
             return False
 
-# What is applied in `t`.
 def head_of(t: Term) -> Term:
     diverges
     match t:
@@ -200,14 +190,12 @@ def collect_args(t: Term, mut out: list[Term]):
         case _:
             pass
 
-# What `t` applies its head to, in order.
 def args_of(t: Term) -> list[Term]:
     diverges
     out: list[Term] = []
     collect_args(t, out)
     return out
 
-# `f` applied to `args` from `start` on.
 def apps(f: Term, args: list[Term], start: int) -> Term:
     t = f
     for i in range(start, len(args)):
@@ -220,7 +208,6 @@ def frees(hs: list[Hole]) -> list[Term]:
         out.append(Term.Free(h.atom))
     return out
 
-# The first part of a function type, and the rest. Anything else is left as it is.
 def pi_domain(t: Term) -> Term:
     match t:
         case Pi(x, _):
@@ -242,7 +229,6 @@ def is_pi(t: Term) -> bool:
         case _:
             return False
 
-# `t` with the variable `atom` bound by a binder that is put around it.
 def close(t: Term, atom: int, depth: int) -> Term:
     diverges
     match t:
@@ -261,7 +247,6 @@ def close(t: Term, atom: int, depth: int) -> Term:
         case _:
             return t
 
-# The function type that takes `hs`, in order, to `body`.
 def pis(hs: list[Hole], body: Term) -> Term:
     diverges
     t = body
@@ -269,7 +254,6 @@ def pis(hs: list[Hole], body: Term) -> Term:
         t = Term.Pi(hs[i].type, close(t, hs[i].atom, 0))
     return t
 
-# `t` with `level` for the sort that a recursor computes into.
 def set_level(t: Term, level: int) -> Term:
     diverges
     match t:
@@ -288,15 +272,10 @@ def set_level(t: Term, level: int) -> Term:
         case _:
             return t
 
-# The result of one step of a recursor, if it could take one.
 class Step:
     took: bool
     term: Term
 
-# One step of a recursor that has received a constructor:
-#     T.rec params motive cases indices (c params args)   becomes   case_c args results
-# with a result `fun bs => T.rec params motive cases indices' (arg bs)` for each arg whose type is
-# `(bs) -> T params indices'`.
 def recurse(env: list[Entry], t: Term) -> Step:
     diverges
     head = head_of(t)
@@ -328,7 +307,6 @@ def recurse(env: list[Entry], t: Term) -> Step:
                         ty = subst(pi_body(ty), args[i], 0)
                         declared = pi_body(declared)
                     for i in range(n, len(given)):
-                        # Substitution can put the inductive type in a nonrecursive field.
                         if occurs(pi_domain(declared), ind):
                             domains: list[Term] = []
                             last = pi_domain(ty)
@@ -353,7 +331,6 @@ def recurse(env: list[Entry], t: Term) -> Step:
         case _:
             return Step(False, t)
 
-# Computes until the outside of `t` is settled. Only for terms that have a type.
 def whnf(env: list[Entry], t: Term) -> Term:
     diverges
     match t:
@@ -399,7 +376,6 @@ def sort_level(t: Term) -> int:
         case _:
             return -1
 
-# The type of a term that is already known to have one.
 def type_of(env: list[Entry], ctx: Ctx, t: Term) -> Term:
     diverges
     match t:
@@ -426,12 +402,10 @@ def type_of(env: list[Entry], ctx: Ctx, t: Term) -> Term:
         case Let(_, value, rest):
             return type_of(env, ctx, subst(rest, value, 0))
 
-# Whether the type of `t` is a proposition.
 def is_proof(env: list[Entry], ctx: Ctx, t: Term) -> bool:
     diverges
     return sort_level(whnf(env, type_of(env, ctx, type_of(env, ctx, t)))) == 0
 
-# Whether two stuck applications are the same thing applied to equal arguments.
 def conv_stuck(env: list[Entry], ctx: Ctx, a: Term, b: Term) -> bool:
     diverges
     match a:
@@ -450,7 +424,6 @@ def conv_stuck(env: list[Entry], ctx: Ctx, a: Term, b: Term) -> bool:
         case _:
             return False
 
-# Whether two terms of one type, or two types, are equal by definition.
 def conv(env: list[Entry], ctx: Ctx, a: Term, b: Term) -> bool:
     diverges
     if equal(a, b):
@@ -493,7 +466,6 @@ def conv(env: list[Entry], ctx: Ctx, a: Term, b: Term) -> bool:
         case _:
             return False
 
-# The level of the sort that the type `t` is in.
 def sort_of(mut c: Checker, ctx: Ctx, t: Term) -> int:
     diverges
     type = infer(c, ctx, t)
@@ -505,7 +477,6 @@ def sort_of(mut c: Checker, ctx: Ctx, t: Term) -> int:
         return 0
     return level
 
-# The type of `t`, after checking that it has one.
 def infer(mut c: Checker, ctx: Ctx, t: Term) -> Term:
     diverges
     bad = Term.Sort(0)
@@ -528,7 +499,6 @@ def infer(mut c: Checker, ctx: Ctx, t: Term) -> Term:
             if not 0 <= level <= MAX_LEVEL:
                 c.fail("level too large")
                 return bad
-            # Proofs of a proposition can only be taken apart to make other proofs, unless there are none.
             if c.env[ind].level == 0 and level != 0 and len(c.env[ind].ctors) > 0:
                 c.fail("a proposition's recursor computes into Prop only")
                 return bad
@@ -573,7 +543,6 @@ def check(mut c: Checker, ctx: Ctx, t: Term, want: Term):
     if not conv(c.env, ctx, got, want):
         c.fail("wrong type")
 
-# The term that a tree stands for, with its names looked up. `scope` has the variables, outermost first.
 def resolve(mut c: Checker, t: Tree, mut scope: list[int]) -> Term:
     diverges
     bad = Term.Sort(0)
@@ -590,7 +559,6 @@ def resolve(mut c: Checker, t: Tree, mut scope: list[int]) -> Term:
         case Sort(level):
             return Term.Sort(level)
         case Rec(full, type, level):
-            # A variable with the recursor's name hides it.
             for s in scope:
                 if s == full:
                     c.fail("there is no such recursor")
@@ -625,7 +593,6 @@ def resolve(mut c: Checker, t: Tree, mut scope: list[int]) -> Term:
             scope.pop()
             return Term.Let(left, given, right)
 
-# The first `count` arguments of the function type `t` as holes, and what is left of it.
 def open_pis(mut c: Checker, t: Term, count: int, mut out: list[Hole]) -> Term:
     diverges
     rest = t
@@ -638,7 +605,6 @@ def open_pis(mut c: Checker, t: Term, count: int, mut out: list[Hole]) -> Term:
         rest = subst(pi_body(rest), Term.Free(atom), 0)
     return rest
 
-# Whether `t` is the inductive type `ind` with its parameters as declared and without itself in its indices.
 def is_self(mut c: Checker, ind: int, params: list[Term], t: Term):
     diverges
     args = args_of(t)
@@ -653,8 +619,6 @@ def is_self(mut c: Checker, ind: int, params: list[Term], t: Term):
         if occurs(args[i], ind):
             c.fail("the type is used in its own indices")
 
-# Checks a constructor's type, written in the scope of the parameters of the inductive type `ind`.
-# Returns how many arguments the constructor takes.
 def check_constructor(mut c: Checker, ind: int, type: Term) -> int:
     diverges
     n = c.env[ind].params
@@ -664,8 +628,6 @@ def check_constructor(mut c: Checker, ind: int, type: Term) -> int:
     for i in range(n):
         ctx = Ctx.Bind(pi_domain(t), ctx)
         t = pi_body(t)
-    # Types and universes. An argument may not come from a universe above the type's own, except that a
-    # proposition may hold anything.
     fields = 0
     t = type
     while is_pi(t):
@@ -682,9 +644,6 @@ def check_constructor(mut c: Checker, ind: int, type: Term) -> int:
     sort_of(c, ctx, t)
     if c.failed:
         return 0
-    # The shape, as written. The type must be what is made, with its parameters as declared and without
-    # itself in its indices. An argument that uses the type must be of it, or a function that returns it
-    # and takes nothing that uses it.
     params: list[Term] = []
     for i in range(n):
         atom = c.fresh()
@@ -708,12 +667,6 @@ def check_constructor(mut c: Checker, ind: int, type: Term) -> int:
     is_self(c, ind, params, t)
     return fields
 
-# The type of the recursor of `ind`, with `Sort(-1)` for the sort that it computes into:
-#     (params) -> (motive : (indices) -> T params indices -> Sort) -> (cases) ->
-#         (indices) -> (x : T params indices) -> motive indices x
-# where the case for a constructor c is
-#     (args) -> (a result for each arg that is of the type) -> motive indices (c params args)
-# and the result for an arg of type `(bs) -> T params indices` is of type `(bs) -> motive indices (arg bs)`.
 def make_recursor(mut c: Checker, ind: int) -> Term:
     diverges
     n = c.env[ind].params
@@ -762,7 +715,6 @@ def make_recursor(mut c: Checker, ind: int) -> Term:
     holes.append(Hole(x, apps(applied, ixs, 0)))
     return pis(holes, Term.App(apps(Term.Free(motive), ixs, 0), Term.Free(x)))
 
-# Every argument of the function type `t` as a hole, and what is left of it.
 def open_whole(mut c: Checker, t: Term, mut out: list[Hole]) -> Term:
     diverges
     rest = t
@@ -797,8 +749,6 @@ def add_definition(mut c: Checker, ns: Names, d: Decl):
     e.value = value
     c.env.append(e)
 
-# The constructors of the inductive type `ind`, which join the others only at the end, so that none can
-# be used in another's type.
 def add_constructors(mut c: Checker, ns: Names, d: Decl, ind: int, mut made: list[Entry]):
     diverges
     n = c.env[ind].params
@@ -880,12 +830,10 @@ def add_inductive(mut c: Checker, ns: Names, d: Decl):
         c.env[ind].rec = rec
         c.env[ind].ready = True
     if c.failed:
-        # Leave everything as it was.
         while len(c.env) > ind:
             diverges
             c.env.pop()
 
-# Adds a declaration, or rejects it and leaves everything as it was.
 def add(mut c: Checker, ns: Names, d: Decl):
     diverges
     c.failed = False

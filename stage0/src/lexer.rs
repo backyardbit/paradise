@@ -1,4 +1,3 @@
-//! Tokens, with Python's indentation rules.
 use crate::ast::Span;
 use crate::diag::{err, Res};
 
@@ -19,7 +18,6 @@ const KEYWORDS: &[&str] = &[
     "def", "class", "return", "if", "elif", "else", "while", "for", "in", "not", "and", "or", "True", "False",
     "None", "break", "continue", "pass", "assert", "is", "lambda", "import", "from", "try", "except", "raise",
     "with", "yield", "global", "del", "async", "await", "nonlocal", "finally", "as",
-    // Paradise's own
     "requires", "ensures", "invariant", "decreases", "diverges", "assume", "implies", "ghost", "spec", "lemma", "mut",
     "enum", "match", "case",
 ];
@@ -94,7 +92,6 @@ pub fn lex(src: &str) -> Res<Vec<(Tok, Span)>> {
             }
             if c == '"' || c == '\'' {
                 if s[i..].starts_with(&[c, c, c]) {
-                    // Only single-line docstrings; longer prose belongs in comments.
                     let rest = &s[i + 3..];
                     match rest.windows(3).position(|w| w == [c, c, c]) {
                         Some(n) => {

@@ -1,7 +1,3 @@
-# Proofs that the checker must accept, using only functions, universes, `let` and definitions.
-
-# ---- Functions
-
 def id (A : Type) (x : A) : A := x
 def id_again : (A : Type) -> A -> A := fun (A : Type) (x : A) => x
 def const (A B : Type) (x : A) (y : B) : A := x
@@ -10,17 +6,14 @@ def flip (A B C : Type) (f : A -> B -> C) (b : B) (a : A) : C := f a b
 def apply_dependent (A : Type) (B : A -> Type) (f : (x : A) -> B x) (a : A) : B a := f a
 def twice (A : Type) (f : A -> A) (x : A) : A := f (f x)
 
-# A function that is written out and applied on the spot.
 def redex (A : Type) (a : A) : A := (fun (x : A) => x) a
 def redex_dependent (A : Type) (a : A) : A := (fun (B : Type) (b : B) => b) A a
 def redex_type : Type 1 := (fun (T : Type 1) => T) Type
 
-# The nearest binder wins, and a binder hides a declaration.
 def shadow (A : Type) (x : A) (x : A -> A) : A -> A := x
 def shadow_declaration (id : Type) : Type := id
 def primed.name' (A : Type) (x' : A) : A := x'
 
-# Binders inside types and functions, next to variables from outside that have the same type.
 def nested_types (A : Type) (R : A -> A -> Type) (f : (x : A) -> (y : A) -> R x y) : (y : A) -> (x : A) -> R y x := f
 def outer_and_inner (P : Prop) (R : Prop -> Prop -> Type) (f : (Q : Prop) -> R Q P) : (S : Prop) -> R S P := f
 def outer_and_inner_values (A : Type) (a : A) (R : A -> A -> Type) (f : (x : A) -> R x a) (b : A) : (x : A) -> R x a :=
@@ -31,8 +24,6 @@ def let_in_types (A : Type) (a b : A) (R : A -> Type) (r : R (let c : A := a in 
 def let_under_binder (A : Type) (a : A) (R : (A -> A) -> Type) (r : R (fun (x : A) => let y : A := x in y)) :
     R (fun (x : A) => x) := r
 
-# ---- Universes
-
 def type_0 : Type 1 := Type
 def type_1 : Type 2 := Type 1
 def prop : Type := Prop
@@ -42,15 +33,12 @@ def polymorphic : Type 1 := (A : Type) -> A -> A
 def mixed_levels : Type 3 := Type 2 -> Type -> Prop
 def at_the_top : Type 999999 := Type 999998
 
-# A function type whose results are proofs is a proposition, whatever its arguments are.
 def impredicative : Prop := (P : Prop) -> P -> P
 def over_types : Prop := (A : Type 5) -> (P : A -> Prop) -> (a : A) -> P a -> P a
 def proofs_to_types (P : Prop) : Type 1 := P -> Type
 
 def id_1 (A : Type 1) (x : A) : A := x
 def id_1_use : Type := id_1 Type (Prop -> Prop)
-
-# ---- Definitions, `let` and computation inside types
 
 def Endo (A : Type) : Type := A -> A
 def unfold_in_type (A : Type) (f : Endo A) (x : A) : A := f x
@@ -59,8 +47,6 @@ def let_value (A : Type) (a : A) : A := let b : A := a in b
 def let_type (A : Type) (a : A) : A := let B : Type := A in let b : B := a in b
 def let_in_type (A : Type) (a : A) : let B : Type := A in B := a
 def let_shadow (A : Type) (a : A) (f : A -> A) : A := let a : A := f a in f a
-
-# ---- Logic, with the connectives defined by what can be proved from them
 
 def False : Prop := (P : Prop) -> P
 def True : Prop := (P : Prop) -> P -> P
@@ -93,8 +79,6 @@ theorem exists_intro (A : Type) (P : A -> Prop) (a : A) (h : P a) : Exists A P :
 theorem exists_not (A : Type) (P : A -> Prop) (h : Exists A (fun (x : A) => Not (P x))) : Not ((x : A) -> P x) :=
   fun (all : (x : A) -> P x) => h False (fun (a : A) (n : Not (P a)) => n (all a))
 
-# ---- Equality: two things are equal when every property of one holds of the other
-
 def Eq (A : Type) (a b : A) : Prop := (P : A -> Prop) -> P a -> P b
 theorem refl (A : Type) (a : A) : Eq A a a := fun (P : A -> Prop) (h : P a) => h
 theorem symm (A : Type) (a b : A) (h : Eq A a b) : Eq A b a := h (fun (x : A) => Eq A x a) (refl A a)
@@ -102,7 +86,6 @@ theorem trans (A : Type) (a b c : A) (h1 : Eq A a b) (h2 : Eq A b c) : Eq A a c 
 theorem congr (A B : Type) (f : A -> B) (a b : A) (h : Eq A a b) : Eq B (f a) (f b) :=
   h (fun (x : A) => Eq B (f a) (f x)) (refl B (f a))
 
-# A function equals its own wrapping, and names of parameters don't matter.
 theorem eta (A B : Type) (f : A -> B) : Eq (A -> B) (fun (x : A) => f x) f := refl (A -> B) f
 theorem eta_other_side (A B : Type) (f : A -> B) : Eq (A -> B) f (fun (x : A) => f x) := refl (A -> B) f
 theorem eta_twice (A B C : Type) (f : A -> B -> C) : Eq (A -> B -> C) (fun (x : A) (y : B) => f x y) f :=
@@ -112,8 +95,6 @@ theorem definitions_unfold (A : Type) (a : A) : Eq A (id A (id A a)) a := refl A
 theorem let_unfolds (A : Type) (f : A -> A) (a : A) : Eq A (let b : A := f a in f b) (twice A f a) :=
   refl A (f (f a))
 
-# ---- Any two proofs of one proposition are equal
-
 theorem irrelevance (P : Prop) (Q : P -> Prop) (p q : P) (h : Q p) : Q q := h
 theorem irrelevance_of_functions (A : Type) (P : A -> Prop) (Q : ((x : A) -> P x) -> Prop)
     (f g : (x : A) -> P x) (h : Q f) : Q g := h
@@ -122,12 +103,9 @@ theorem irrelevance_inside (A : Type) (P : Prop) (f : P -> A) (p q : P) : Eq A (
 theorem irrelevance_under_binders (A : Type) (P : A -> Prop) (f : (x : A) -> P x -> A)
     (g h : (x : A) -> P x) : Eq (A -> A) (fun (x : A) => f x (g x)) (fun (x : A) => f x (h x)) :=
   refl (A -> A) (fun (x : A) => f x (g x))
-# A proof applied to arguments, a proof that is a function, and a variable whose type computes to a proposition.
 theorem irrelevance_applied (A : Type) (P : A -> Prop) (Q : (x : A) -> P x -> Prop) (a : A)
     (f g : (x : A) -> P x) (h : Q a (f a)) : Q a (g a) := h
 theorem irrelevance_computed (Q : id Prop True -> Prop) (p q : id Prop True) (h : Q p) : Q q := h
-
-# ---- Numbers as iterators, to make the checker compute
 
 def Num : Type 1 := (A : Type) -> (A -> A) -> A -> A
 def zero : Num := fun (A : Type) (f : A -> A) (x : A) => x
@@ -155,10 +133,8 @@ theorem let_computes : Eq_1 Num (let n : Num := add two two in mul n n) (power t
 theorem add_zero (n : Num) : Eq_1 Num (add n zero) n := refl_1 Num n
 theorem zero_add (n : Num) : Eq_1 Num (add zero n) n := refl_1 Num n
 
-# The first step of Girard's paradox is fine one universe up, where it can no longer be applied to itself.
 def U : Type 1 := (X : Type) -> (((X -> Prop) -> Prop) -> X) -> (X -> Prop) -> Prop
 
-# A proposition can come out of a variable. What has that type is still a proof.
 theorem proofs_of_a_computed_proposition (X : (U : Type) -> U) (R : X Prop -> Prop) (a b : X Prop) (r : R a) : R b := r
 theorem proofs_of_an_applied_one (X : (U : Type) -> U) (R : X (Prop -> Prop) True -> Prop) (a b : X (Prop -> Prop) True) (r : R a) : R b := r
 theorem a_computed_proposition (X : (U : Type) -> U) (R : Prop -> Prop) (r : R (X Prop)) : R (X Prop) := r

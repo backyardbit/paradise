@@ -1,6 +1,3 @@
-# Every line marked `#!` must be rejected with a message containing that text, and no other line may be.
-# These need deep recursion before the difference shows.
-
 def Num : Type 1 := (A : Type) -> (A -> A) -> A -> A
 def zero : Num := fun (A : Type) (f : A -> A) (x : A) => x
 def succ (n : Num) : Num := fun (A : Type) (f : A -> A) (x : A) => f (n A f x)

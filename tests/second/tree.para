@@ -11,7 +11,6 @@ class Token:
     pos: int
     end: int
 
-# Every name is known by its place in this list.
 class Names:
     all: list[list[u8]]
 
@@ -24,11 +23,11 @@ def intern(mut ns: Names, s: list[u8]) -> int:
 
 enum Tree:
     Name(name: int)
-    Sort(level: int)                 # 0 is `Prop`, and n + 1 is `Type n`
-    Rec(full: int, type: int, level: int)        # the recursor `T.rec[...]` of the inductive type T
+    Sort(level: int)
+    Rec(full: int, type: int, level: int)
     App(fn: Tree, arg: Tree)
     Fun(name: int, domain: Tree, body: Tree)
-    Pi(name: int, domain: Tree, body: Tree)      # the name is -1 for `A -> B`
+    Pi(name: int, domain: Tree, body: Tree)
     Let(name: int, type: Tree, value: Tree, body: Tree)
 
 class Binder:
@@ -40,7 +39,7 @@ class Ctor:
     binders: list[Binder]
     type: Tree
     pos: int
-    ok: bool                         # False if it couldn't be read, and then it is the last one
+    ok: bool
 
 D_DEF = 0
 D_THEOREM = 1
@@ -49,12 +48,12 @@ D_INDUCTIVE = 2
 class Decl:
     kind: int
     name: int
-    binders: list[Binder]            # an inductive type's parameters, or the arguments of anything else
+    binders: list[Binder]
     type: Tree
     value: Tree
     ctors: list[Ctor]
     pos: int
-    ok: bool                         # False if it couldn't be read
+    ok: bool
 
 def letter(ch: u8) -> bool:
     return "a" <= ch <= "z" or "A" <= ch <= "Z" or ch == "_"
@@ -62,7 +61,6 @@ def letter(ch: u8) -> bool:
 def digit(ch: u8) -> bool:
     return "0" <= ch <= "9"
 
-# Whether `text` has `s` at `pos`.
 def has_at(text: list[u8], pos: int, s: str) -> bool:
     if pos < 0 or pos + len(s) > len(text):
         return False
@@ -104,7 +102,6 @@ def tokens(text: list[u8], mut out: list[Token]):
             out.append(Token(T_BAD, start, i))
     out.append(Token(T_END, len(text), len(text)))
 
-# Whether the name is kept for a recursor, and so can't be declared.
 def for_recursor(s: list[u8]) -> bool:
     return len(s) > 4 and has_at(s, len(s) - 4, ".rec")
 
@@ -112,7 +109,7 @@ class Reader:
     text: list[u8]
     toks: list[Token]
     at: int
-    failed: bool                     # whether the declaration being read has gone wrong
+    failed: bool
     why: list[u8]
     invariant 0 <= self.at < len(self.toks)
 
@@ -126,7 +123,6 @@ class Reader:
         if self.at + 1 < len(self.toks):
             self.at += 1
 
-    # Whether the token `ahead` places on is the keyword or symbol `s`.
     def sees(self, s: str, ahead: int) -> bool:
         t = self.toks[min(self.at + ahead, len(self.toks) - 1)]
         return (t.kind == T_NAME or t.kind == T_SYMBOL) and t.end - t.pos == len(s) and has_at(self.text, t.pos, s)
@@ -169,7 +165,6 @@ class Reader:
             n += 1
         return self.sees(":", n)
 
-    # Whether a declaration starts here, or the text ends.
     def starter(self) -> bool:
         return self.kind(0) == T_END or self.sees("def", 0) or self.sees("theorem", 0) or self.sees("inductive", 0)
 
@@ -181,7 +176,6 @@ class Reader:
     def atom_ahead(self) -> bool:
         return self.name_ahead(0) or self.sees("(", 0) or self.sees("Prop", 0) or self.sees("Type", 0)
 
-# The name that is here, with `prefix` before it, or -1.
 def read_name(mut p: Reader, mut ns: Names, prefix: list[u8]) -> int:
     if p.failed or not p.name_ahead(0):
         p.fail("expected a name")
@@ -209,7 +203,6 @@ def read_binders(mut p: Reader, mut ns: Names, mut out: list[Binder]):
         for bound in names:
             out.append(Binder(bound, domain))
 
-# `body` inside the binders, as a function or as a function type.
 def fold(bs: list[Binder], body: Tree, function: bool) -> Tree:
     t = body
     for i in range(len(bs) - 1, -1, -1):
@@ -302,7 +295,6 @@ def read_term(mut p: Reader, mut ns: Names) -> Tree:
         return Tree.Pi(-1, left, right)
     return left
 
-# The constructors of an inductive type. One that can't be read ends the list.
 def read_ctors(mut p: Reader, mut ns: Names, prefix: list[u8], mut out: list[Ctor]):
     diverges
     more = True
@@ -325,7 +317,6 @@ def read_ctors(mut p: Reader, mut ns: Names, prefix: list[u8], mut out: list[Cto
             else:
                 out.append(Ctor(x, bs, type, pos, True))
 
-# One declaration. If it can't be read, the reader moves on to the next one.
 def read_decl(mut p: Reader, mut ns: Names) -> Decl:
     diverges
     start = p.pos()

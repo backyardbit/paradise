@@ -1,10 +1,8 @@
-//! Emits C straight from the syntax tree, inferring types on the way.
-//! Contracts and ghost code are erased unchecked, and memory is never freed.
 use crate::ast::*;
 use crate::diag::{err, Res};
 use std::collections::HashMap;
 
-type Env = HashMap<String, (Type, bool)>; // type, and whether the C variable is a pointer
+type Env = HashMap<String, (Type, bool)>;
 
 pub struct Gen<'a> {
     p: &'a Program,
@@ -51,8 +49,6 @@ pub fn generate(p: &Program, runtime: &str) -> Res<String> {
         let fields: String = e.variants.iter().enumerate().flat_map(|(k, v)| v.1.iter().map(move |(f, t)| format!(" {} f{}_{};", mangle(t), k, f))).collect();
         o += &format!("struct E_{} {{ int tag;{} }};\n", e.name, fields);
     }
-    // Deep copies, so that nested lists keep value semantics.
-    // `str` and `list[u8]` share a C type, so keep one helper per C name, preferring the deep copy.
     let mut all: Vec<Type> = lists.iter().cloned().chain(p.structs.iter().map(|s| Type::Struct(s.name.clone()))).collect();
     all.sort_by_key(|t| (mangle(t), t.elem().map_or(false, |e| p.is_copy(&e))));
     all.dedup_by_key(|t| mangle(t));
@@ -69,7 +65,6 @@ pub fn generate(p: &Program, runtime: &str) -> Res<String> {
             }
         };
     }
-    // Structural equality.
     let eq: Vec<Type> = all.iter().cloned().chain(p.enums.iter().map(|e| Type::Struct(e.name.clone()))).collect();
     for t in &eq { o += &format!("static bool eq_{0}({0} a, {0} b);\n", mangle(t)) }
     for t in &eq {
@@ -185,7 +180,6 @@ impl<'a> Gen<'a> {
                 let t = want.unwrap_or(t);
                 if t == Type::Unknown { return err(value.span, "annotate this variable's type") }
                 if let ExprKind::Var(n) = &target.kind { self.declare(n, &t, target.span)? }
-                // The value is computed before the place, as in Python.
                 let tmp = self.fresh();
                 let place = self.expr(target, None)?.0;
                 self.out += &format!("{{ {} {} = {}; {} = {}; }}\n", mangle(&t), tmp, c, place, tmp);
@@ -273,7 +267,6 @@ impl<'a> Gen<'a> {
                     }
                     self.block(body)?;
                     self.out += "}\n";
-                    // Pattern variables end with their case, but other new variables belong to the function.
                     let bound: Vec<&String> = pat.iter().flat_map(|p| &p.1).collect();
                     for b in bound { match saved.get(b) { Some(x) => { self.vars.insert(b.clone(), x.clone()); } None => { self.vars.remove(b); } } }
                 }
@@ -298,7 +291,6 @@ impl<'a> Gen<'a> {
         Ok(())
     }
 
-    /// Two integer operands, with a literal taking the other side's type.
     fn pair(&mut self, a: &Expr, b: &Expr, want: Option<&Type>) -> Res<(String, String, Type)> {
         let literal = |e: &Expr| matches!(&e.kind, ExprKind::Int(_)) || matches!(&e.kind, ExprKind::Str(s) if s.len() == 1);
         if literal(a) && !literal(b) {
@@ -527,7 +519,6 @@ impl<'a> Gen<'a> {
         Ok((format!("{}{v}; }})", c), Type::Struct(en.name.clone())))
     }
 
-    /// Calls by name: builtins, casts, constructors, then user functions.
     fn named(&mut self, n: &str, args: &[Expr], s: Span, want: Option<&Type>) -> Res<(String, Type)> {
         let bytes = Type::List(Box::new(U8));
         let sig: Option<(&str, Vec<(Type, bool)>, Type)> = match n {

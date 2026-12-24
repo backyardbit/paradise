@@ -1,4 +1,3 @@
-# Every line marked `#!` must be rejected with a message containing that text, and no other line may be.
 ) Type                                              #! expected `def`, `theorem` or `inductive`
 def good : Type 1 := Type
 
@@ -34,7 +33,6 @@ def keyword_as_term : Type 1 := in                  #! expected a term
 
 def still_good : Type 1 := good -> good
 
-# Inductive types
 inductive                                           #! expected a name
 inductive Type : Type                               #! expected a name
 inductive NoType                                    #! expected `:` and a type

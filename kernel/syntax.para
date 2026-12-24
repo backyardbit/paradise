@@ -1,19 +1,8 @@
-# The text form of declarations, which the parser turns into terms for the kernel.
-#
-#     def NAME BINDERS : TERM := TERM
-#     theorem NAME BINDERS : TERM := TERM
-#     inductive NAME BINDERS : TERM
-#     | NAME BINDERS : TERM                 for each constructor, which is then called TYPE.NAME
-#
-# A term is a name, `Prop`, `Type`, `Type 1`, an application `f a b`, a function `fun (x : A) => t`,
-# a function type `(x : A) -> B` or `A -> B`, `let x : A := v in t`, or a recursor `NAME.rec[SORT]`.
-# Comments start with `#`.
-
 P_END = 0
 P_NAME = 1
 P_NUMBER = 2
 P_SYMBOL = 3
-P_BAD = 4                            # a character that fits nowhere
+P_BAD = 4
 
 class ProofToken:
     kind: int
@@ -26,7 +15,6 @@ def name_start(ch: u8) -> bool:
 def name_part(ch: u8) -> bool:
     return name_start(ch) or "0" <= ch <= "9" or ch == "." or ch == "'"
 
-# Whether the text has `s` at `pos`.
 def text_at(text: list[u8], pos: int, s: str) -> bool:
     if pos < 0 or len(s) > len(text) - pos:
         return False
@@ -35,7 +23,6 @@ def text_at(text: list[u8], pos: int, s: str) -> bool:
             return False
     return True
 
-# Splits the text into tokens.
 def proof_tokens(text: list[u8], mut toks: list[ProofToken]):
     pos = 0
     while pos < len(text):
@@ -73,9 +60,9 @@ class ProofParser:
     text: list[u8]
     toks: list[ProofToken]
     at: int
-    err: int                         # where the declaration being read went wrong, or -1
+    err: int
     msg: list[u8]
-    scope: list[int]                 # the names of the binders around the term being read, nearest last
+    scope: list[int]
     invariant 0 <= self.at < len(self.toks)
 
     def kind(self) -> int:
@@ -88,7 +75,6 @@ class ProofParser:
         if self.at + 1 < len(self.toks):
             self.at += 1
 
-    # Whether the token `ahead` places on is the keyword or symbol `s`.
     def sees(self, ahead: int, s: str) -> bool:
         if self.at + ahead >= len(self.toks):
             return False
@@ -101,13 +87,11 @@ class ProofParser:
     def at_declaration(self) -> bool:
         return self.kind() == P_END or self.is_at("def") or self.is_at("theorem") or self.is_at("inductive")
 
-    # Moves on to the next declaration.
     def skip(mut self):
         while not self.at_declaration():
             decreases len(self.toks) - self.at
             self.next()
 
-    # Records the first error, and moves on to the next declaration so that everything winds down.
     def fail(mut self, pos: int, msg: list[u8]):
         if self.err < 0:
             self.err = max(pos, 0)
@@ -127,7 +111,6 @@ class ProofParser:
         if not self.eat(s):
             self.fail(self.gap(), msg)
 
-    # Whether the token `ahead` places on is a name that isn't a keyword.
     def name_ahead(self, ahead: int) -> bool:
         if self.at + ahead >= len(self.toks) or self.toks[self.at + ahead].kind != P_NAME:
             return False
@@ -139,7 +122,6 @@ class ProofParser:
     def at_name(self) -> bool:
         return self.name_ahead(0)
 
-    # Whether a binder such as `(x y : A)` starts here.
     def at_binder(self) -> bool:
         if not self.is_at("(") or not self.name_ahead(1):
             return False
@@ -149,13 +131,11 @@ class ProofParser:
             ahead += 1
         return self.sees(ahead, ":")
 
-    # Where the token before this one ends, which is where something missing should have been.
     def gap(self) -> int:
         if self.at == 0:
             return 0
         return self.toks[self.at - 1].end
 
-# A new name, for `let`.
 def new_name(mut p: ProofParser, mut k: Kernel) -> int:
     if not p.at_name():
         p.fail(p.gap(), "expected a name")
@@ -164,18 +144,15 @@ def new_name(mut p: ProofParser, mut k: Kernel) -> int:
     p.next()
     return intern(k, p.text[t.pos:t.end])
 
-# The declaration called `id`, or -1.
 def find_decl(k: Kernel, id: int) -> int:
     for i in range(len(k.decls)):
         if k.decls[i].name == id:
             return i
     return -1
 
-# Whether `s` ends in `.rec`, as the names of recursors do.
 def recursor_name(s: list[u8]) -> bool:
     return len(s) > 4 and text_at(s, len(s) - 4, ".rec")
 
-# A name for a declaration, which is `prefix` and then the name that is here. Nothing else may have it.
 def declared_name(mut p: ProofParser, mut k: Kernel, prefix: list[u8]) -> int:
     if not p.at_name():
         p.fail(p.gap(), "expected a name")
@@ -195,7 +172,6 @@ def declared_name(mut p: ProofParser, mut k: Kernel, prefix: list[u8]) -> int:
         p.next()
     return id
 
-# The sort in `Prop`, `Type` or `Type 1`, which must be here.
 def sort_level(mut p: ProofParser) -> int:
     if p.eat("Prop"):
         return 0
@@ -207,7 +183,6 @@ def sort_level(mut p: ProofParser) -> int:
     p.fail(p.gap(), "expected `Prop` or `Type`")
     return 0
 
-# A name in a term: the nearest binder with that name, or else a declaration or a recursor.
 def reference(mut p: ProofParser, mut k: Kernel) -> Term:
     t = p.toks[p.at]
     id = intern(k, p.text[t.pos:t.end])
@@ -235,7 +210,6 @@ def reference(mut p: ProofParser, mut k: Kernel) -> Term:
     p.fail(t.pos, m)
     return Term.Sort(0)
 
-# The number after `Type`.
 def level_number(mut p: ProofParser) -> int:
     t = p.toks[p.at]
     v = 0
@@ -271,7 +245,6 @@ def application(mut p: ProofParser, mut k: Kernel) -> Term:
         f = Term.App(f, a)
     return f
 
-# Reads binders such as `(x y : A) (z : B)` and leaves their names in scope.
 def binders(mut p: ProofParser, mut k: Kernel, mut names: list[int], mut domains: list[Term]):
     diverges
     while p.at_binder() and p.err < 0:
@@ -284,7 +257,6 @@ def binders(mut p: ProofParser, mut k: Kernel, mut names: list[int], mut domains
         count = p.at - first
         p.next()
         start = p.at
-        # Each name gets its own reading of the type, because the names before it are in scope there.
         for i in range(count):
             if p.err < 0:
                 p.at = start
@@ -332,7 +304,6 @@ def term(mut p: ProofParser, mut k: Kernel) -> Term:
         return wrap(names, domains, body, False)
     left = application(p, k)
     if p.eat("->"):
-        # The result can't name the argument, but it is still under a binder.
         p.scope.append(-1)
         body = term(p, k)
         leave(p, 1)
@@ -340,8 +311,6 @@ def term(mut p: ProofParser, mut k: Kernel) -> Term:
         return Term.Pi(blank, left, body)
     return left
 
-# Reads one definition or theorem, after its keyword, and hands it to the kernel.
-# Returns where its name is, for errors.
 def definition(mut p: ProofParser, mut k: Kernel, theorem: bool) -> int:
     diverges
     at = p.pos()
@@ -359,8 +328,6 @@ def definition(mut p: ProofParser, mut k: Kernel, theorem: bool) -> int:
         add_definition(k, name, wrap(names, domains, type, False), wrap(names, domains, value, True), theorem)
     return at
 
-# Reads an inductive type and its constructors, after the keyword, and hands them to the kernel.
-# Returns where the name of the type is, or of the constructor that went wrong, for errors.
 def inductive(mut p: ProofParser, mut k: Kernel) -> int:
     diverges
     first = p.pos()

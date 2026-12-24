@@ -1,7 +1,3 @@
-# A declaration arrives in steps: `begin_inductive`, `add_constructor` for each constructor, and
-# `end_inductive`. If any step fails, `abandon` must take all of it back.
-
-# Whether `t` uses a declaration numbered from `low` to `high`, or its recursor.
 def occurs(t: Term, low: int, high: int) -> bool:
     diverges
     match t:
@@ -22,7 +18,6 @@ def occurs(t: Term, low: int, high: int) -> bool:
         case Let(_, type, value, body):
             return occurs(type, low, high) or occurs(value, low, high) or occurs(body, low, high)
 
-# How many arguments the function type `t` takes, as written.
 def count_pis(t: Term) -> int:
     diverges
     match t:
@@ -31,7 +26,6 @@ def count_pis(t: Term) -> int:
         case _:
             return 0
 
-# The level of the sort that the function type `t` ends in, as written, or -1 if it ends in anything else.
 def final_sort(t: Term) -> int:
     diverges
     match t:
@@ -42,7 +36,6 @@ def final_sort(t: Term) -> int:
         case _:
             return -1
 
-# The head of an application. Its arguments are added to `args` in order.
 def spine(t: Term, mut args: list[Term]) -> Term:
     diverges
     match t:
@@ -53,7 +46,6 @@ def spine(t: Term, mut args: list[Term]) -> Term:
         case _:
             return t
 
-# `body` under the first `count` binders of the function type `t`.
 def under_first(t: Term, count: int, body: Term) -> Term:
     diverges
     if count <= 0:
@@ -79,7 +71,6 @@ def pi_domain(ds: list[Decl], t: Value) -> Value:
         case _:
             return Value.Bad
 
-# The result type of the function type `t` for the argument `x`.
 def pi_result(ds: list[Decl], t: Value, x: Value) -> Value:
     diverges
     match t:
@@ -89,13 +80,11 @@ def pi_result(ds: list[Decl], t: Value, x: Value) -> Value:
             return Value.Bad
 
 SHAPE_OK = 0
-SHAPE_OTHER = 1                      # not the inductive type, or not all of its arguments
-SHAPE_PARAMS = 2                     # the parameters aren't the declared ones
-SHAPE_INDEX = 3                      # the inductive type is used in its own indices
-SHAPE_NEGATIVE = 4                   # the inductive type is an argument of an argument
+SHAPE_OTHER = 1
+SHAPE_PARAMS = 2
+SHAPE_INDEX = 3
+SHAPE_NEGATIVE = 4
 
-# Whether `t` is the inductive type `ind` applied to its own parameters and to indices that don't use it.
-# `size` is the number of variables in scope, and the parameters are the first of them.
 def self_shape(t: Term, ind: int, params: int, indices: int, size: int) -> int:
     diverges
     args: list[Term] = []
@@ -118,9 +107,6 @@ def self_shape(t: Term, ind: int, params: int, indices: int, size: int) -> int:
             return SHAPE_INDEX
     return SHAPE_OK
 
-# Strict positivity. The type of a constructor's argument that uses the inductive type must be that type,
-# or a function that returns it and takes nothing that uses it. Otherwise the type could hold functions
-# on itself, and that proves anything.
 def positive(t: Term, ind: int, params: int, indices: int, size: int) -> int:
     diverges
     match t:
@@ -151,8 +137,6 @@ def shape_error(mut k: Kernel, ind: int, why: int):
         put(m, "` or a function that returns one, and nothing else that uses it")
     k.fail(m)
 
-# For each argument of a constructor whose own type is `type`: how many arguments it takes itself if it is
-# recursive, and -1 if it isn't.
 def field_counts(type: Term, ind: int, mut counts: list[int]):
     diverges
     match type:
@@ -165,9 +149,6 @@ def field_counts(type: Term, ind: int, mut counts: list[int]):
         case _:
             pass
 
-# For a recursive argument `f` of type `t`, which is `(bs) -> I params indices`, in a scope of `size`
-# variables: the function `fun bs => to indices (f bs)`, or else the function type `(bs) -> to indices (f bs)`.
-# With the recursor for `to` this is the result for `f`, and with the motive it is the type of that result.
 def under(ds: list[Decl], size: int, t: Value, f: Value, to: Value, binders: int, params: int, function: bool) -> Term:
     diverges
     if binders > 0:
@@ -190,10 +171,6 @@ def under(ds: list[Decl], size: int, t: Value, f: Value, to: Value, binders: int
         case _:
             return Term.Const(-1)
 
-# What the recursor computes to on a constructor: the constructor's case, given the constructor's arguments
-# and then the recursor's result for each recursive one. The term's variables are the type's parameters,
-# the recursor applied to everything up to its cases, this constructor's case, and the arguments.
-# `whole` is the constructor's type and `type` is the part of it after the parameters.
 def make_rule(ds: list[Decl], ind: int, type: Term, whole: Value, fields: int) -> Term:
     diverges
     d = ds[ind]
@@ -224,9 +201,6 @@ def make_rule(ds: list[Decl], ind: int, type: Term, whole: Value, fields: int) -
             rule = Term.App(rule, under(ds, size, types[j], xs[j], to, counts[j], d.params, True))
     return rule
 
-# The type of the recursor's case for the constructor `ctor`, in a scope of `size` variables:
-#
-#     (arguments) -> (a result for each recursive argument) -> motive indices (ctor params arguments)
 def case_type(ds: list[Decl], size0: int, ind: int, ctor: int, params: list[Value], motive: Value, ih: int) -> Term:
     diverges
     d = ds[ind]
@@ -269,7 +243,6 @@ def case_type(ds: list[Decl], size0: int, ind: int, ctor: int, params: list[Valu
             pass
     return wrap(names, domains, body, False)
 
-# The function type `t` without its first `count` binders.
 def under_params(t: Term, count: int) -> Term:
     diverges
     if count <= 0:
@@ -280,8 +253,6 @@ def under_params(t: Term, count: int) -> Term:
         case _:
             return Term.Const(-1)
 
-# The type of the motive, in a scope of `size` variables: `(indices) -> I params indices -> Sort`.
-# The sort is the placeholder that `with_level` fills in. `made` is the type applied to its parameters.
 def motive_type(ds: list[Decl], size: int, arity: Value, made: Value, indices: int, major: int) -> Term:
     diverges
     if indices > 0:
@@ -295,10 +266,6 @@ def motive_type(ds: list[Decl], size: int, arity: Value, made: Value, indices: i
                 return Term.Const(-1)
     return Term.Pi(major, quote(ds, size, made), Term.Sort(-1))
 
-# The type of the recursor of `ind`, with a placeholder for the sort that it computes into:
-#
-#     (params) -> (motive : (indices) -> I params indices -> Sort) -> (a case for each constructor) ->
-#     (indices) -> (x : I params indices) -> motive indices x
 def make_recursor(ds: list[Decl], ind: int, ctors: int, motive_name: int, ih: int, major: int) -> Term:
     diverges
     d = ds[ind]
@@ -340,11 +307,9 @@ def make_recursor(ds: list[Decl], ind: int, ctors: int, motive_name: int, ih: in
     result = apply(ds, result, fresh(size, major, made))
     return wrap(names, domains, quote(ds, size + 1, result), False)
 
-# Whether `ind` is an inductive type whose constructors are still being added.
 def declaring(k: Kernel, ind: int) -> bool:
     return 0 <= ind < len(k.decls) and k.decls[ind].kind == D_IND and k.decls[ind].ctors < 0
 
-# Starts the inductive type `name : (params) -> arity`, where `arity` is `(indices) -> Sort`.
 def begin_inductive(mut k: Kernel, name: int, pnames: list[int], pdomains: list[Term], arity: Term):
     diverges
     full = wrap(pnames, pdomains, arity, False)
@@ -359,8 +324,6 @@ def begin_inductive(mut k: Kernel, name: int, pnames: list[int], pdomains: list[
     tv = eval(k.decls, Env.Empty, full)
     k.decls.append(Decl(name, D_IND, full, tv, Value.Rigid(Head.Const(id), []), False, id, len(pnames), count_pis(arity), level, -1, 0, Term.Sort(0), Term.Sort(0)))
 
-# Adds the constructor `name : (params) -> type` to the inductive type `ind`. The parameters are the
-# type's own and are in scope in `type`, which is `(arguments) -> ind params indices`.
 def add_constructor(mut k: Kernel, ind: int, name: int, type: Term):
     diverges
     if not declaring(k, ind):
@@ -385,8 +348,6 @@ def add_constructor(mut k: Kernel, ind: int, name: int, type: Term):
                 level = infer_sort(k, c, domain)
                 if k.failed:
                     return
-                # An argument from a larger universe would make the type too big for its own universe.
-                # A proposition may hold anything, because only proofs can be computed from its proofs.
                 if d.level != 0 and level > d.level:
                     m = "this constructor takes a `".copy()
                     put_term(m, k.names, k.decls, c.scope, domain, 0)
@@ -423,8 +384,6 @@ def add_constructor(mut k: Kernel, ind: int, name: int, type: Term):
     id = len(k.decls)
     k.decls.append(Decl(name, D_CTOR, full, tv, Value.Rigid(Head.Const(id), []), d.level == 0, ind, d.params, 0, 0, 0, fields, rule, Term.Sort(0)))
 
-# Finishes the inductive type `ind`, whose constructors are all the declarations after it.
-# Only now does it get a recursor.
 def end_inductive(mut k: Kernel, ind: int, motive: int, ih: int, major: int):
     diverges
     if not declaring(k, ind):
@@ -438,12 +397,10 @@ def end_inductive(mut k: Kernel, ind: int, motive: int, ih: int, major: int):
             return
     rec = make_recursor(k.decls, ind, ctors, motive, ih, major)
     k.decls[ind] = Decl(d.name, D_IND, d.type, d.type_value, d.value, False, ind, d.params, d.indices, d.level, ctors, 0, Term.Sort(0), rec)
-    # The recursor's type was put together here and not written by anyone, so check it like anything else.
     infer_sort(k, Ctx(Env.Empty, Scope.Empty, 0), with_level(rec, 0))
     if k.failed:
         k.why = "the proof checker made a recursor for this type that doesn't check, which is a bug in it".copy()
 
-# Takes back everything from declaration `start` on, after a failed inductive type.
 def abandon(mut k: Kernel, start: int):
     while len(k.decls) > start and start >= 0:
         decreases len(k.decls)
