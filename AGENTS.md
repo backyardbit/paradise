@@ -1,7 +1,7 @@
 - Always write tools, tests and one-off scripts in Paradise. Extend stage0, the compiler and runtime as needed. Only stage0, runtime and build.sh may use other languages.
 - Never import compiler code into kernel or delegate proofs to an external solver.
 - Always run `./build.sh && build/test` from the repository root. Use `build/test --lint` for the file policy alone.
-- Always mark expected diagnostics with `#!` in tests/reject_*.para or tests/reject_*.proof. Unmarked lines must pass.
+- Always mark expected diagnostics with `#!` in tests/reject_*.para or tests/reject_*.proof. Unmarked lines must pass. Use `# prints:` for expected output in examples/*.para.
 - Always test proof rule changes with accepted and rejected proofs, implement the rule independently in tests/second and add a mutant in tests/tools/mutants.para.
 - Never count a timeout, crash or unexpected output as proof. Contracts are type-checked but unproved.
-- Always keep AGENTS.md to non-obvious instructions. Leave documentation and decision records out of the repository.
+- Always keep AGENTS.md to non-obvious instructions. Leave prose comments, docstrings, documentation and decision records out of the repository.

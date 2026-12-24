@@ -107,13 +107,65 @@ class Note:
     line: int
     text: list[u8]
 
-def marked(source: list[u8], mut out: list[Note]):
+def quoted_end(text: list[u8], start: int) -> int:
+    requires 0 <= start < len(text)
+    quote = text[start]
+    i = start + 1
+    while i < len(text):
+        decreases len(text) - i
+        if text[i] == quote:
+            return i + 1
+        if text[i] == "\\":
+            i += 1
+        i += 1
+    return len(text)
+
+class ScannedLine:
+    comment: int
+    depth: int
+
+def scan_line(path: list[u8], line: list[u8], depth: int) -> ScannedLine:
+    if ends_with(path, ".proof"):
+        return ScannedLine(find_part(line, "#", 0), 0)
+    shell = path == "build.sh"
+    yaml = ends_with(path, ".yml")
+    i = 0
+    nesting = depth
+    while i < len(line):
+        decreases len(line) - i
+        if shell and line[i] == "\\":
+            i += 2
+            continue
+        if line[i] == "#":
+            if i > 0 and not blank(line[i - 1]) and (yaml or (shell and line[i - 1] not in ";&|()")):
+                i += 1
+                continue
+            return ScannedLine(i, nesting)
+        if part_at(line, i, "\"\"\"") or part_at(line, i, "'''"):
+            end = find_part(line, line[i:i + 3], i + 3)
+            if end < 0:
+                break
+            i = end + 3
+        elif line[i] == "\"" or line[i] == "'":
+            i = quoted_end(line, i)
+        else:
+            if line[i] in "([":
+                nesting += 1
+            elif line[i] in ")]":
+                nesting = max(0, nesting - 1)
+            i += 1
+    return ScannedLine(-1, nesting)
+
+def diagnostic_at(line: list[u8], at: int) -> bool:
+    return part_at(line, at - 2, "  #! ") and len(trimmed(line[:at])) > 0 and len(trimmed(line[at + 3:])) > 0
+
+def marked(path: list[u8], source: list[u8], mut out: list[Note]):
     lines: list[list[u8]] = []
     split_lines(source, lines)
     for i, line in enumerate(lines):
-        at = find_part(line, "  #! ", 0)
-        if at >= 0:
-            out.append(Note(i + 1, trimmed(line[at + 5:len(line)])))
+        at = scan_line(path, line, 0).comment
+        if diagnostic_at(line, at):
+            out.append(Note(i + 1, trimmed(line[at + 3:])))
 
 def errors_in(printed: list[u8], mut out: list[Note]):
     lines: list[list[u8]] = []
@@ -146,7 +198,7 @@ def check_rejections(program: list[u8], file: list[u8], seconds: int, mut proble
         say(problems, "  can't read the file\n")
         return 0
     want: list[Note] = []
-    marked(source, want)
+    marked(file, source, want)
     printed: list[u8] = []
     status = start([program.copy(), "check".copy(), file.copy()], printed, seconds, 0)
     got: list[Note] = []

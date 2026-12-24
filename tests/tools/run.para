@@ -45,8 +45,8 @@ def prints(mut tally: Tally, file: list[u8]):
         return
     split_lines(source, lines)
     for line in lines:
-        if starts_with(line, "# prints: "):
-            say(want, line[10:len(line)])
+        if starts_with(line, PRINTS):
+            say(want, line[len(PRINTS):len(line)])
             want.append("\n")
     if len(want) == 0:
         return
@@ -70,7 +70,7 @@ def second_agrees(mut tally: Tally, file: list[u8]):
     if not read_file(file, source):
         report(tally, False, file, "can't read the proofs")
         return
-    marked(source, want)
+    marked(file, source, want)
     printed: list[u8] = []
     status = start(["build/second".copy(), "check".copy(), file.copy()], printed, 300, 0)
     lines: list[list[u8]] = []
@@ -116,6 +116,63 @@ def fuzzes(mut tally: Tally, options: list[u8], label: list[u8], corpus: list[li
     say(name, label)
     report(tally, status == 0, name, tail(printed, 3000))
 
+class LintCase:
+    path: str
+    source: str
+    line: int
+
+def test_lint(mut tally: Tally):
+    allowed: list[u8] = []
+    for path in ["docs/plan.md", "README", "notes.txt", "kernel/AGENTS.md", "log.rst"]:
+        if allowed_path(path):
+            say(allowed, path)
+            allowed.append("\n")
+    report(tally, len(allowed) == 0, "rejecting prose files", allowed)
+    report(tally, not instructions_only("- Always use Paradise.\n# Decisions\n"), "rejecting prose in AGENTS.md", "")
+    cases = [
+        LintCase("a.para", "def f():\n    # note\n    pass", 2),
+        LintCase("a.para", "x = 1 // 2  # note", 1),
+        LintCase("a.para", "def f():\n    \"\"\"note\"\"\"", 2),
+        LintCase("a.para", "x = [\n    'a#b',\n    \"\\\"#\"\n]", 0),
+        LintCase("a.para", "x = \"\"\"#\"\"\" # note", 1),
+        LintCase("a.para", "# prints: x", 1),
+        LintCase("examples/a.para", "# prints: #0\nprint(\"#0\")", 0),
+        LintCase("examples/sub/a.para", "# prints: x", 1),
+        LintCase("tests/reject_a.para", "x = '#'  #! expected int", 0),
+        LintCase("tests/reject_a.para", "  #! note", 1),
+        LintCase("tests/reject_a.para", "x = 1  #! ", 1),
+        LintCase("tests/reject_a.proof", "def x' := y  #! missing", 0),
+        LintCase("tests/accept_a.proof", "def x' := y  #! note", 1),
+        LintCase("tests/reject_a.proof", "def x' := y # note", 1),
+        LintCase("runtime/runtime.c", "#define S \"/*\"\nchar c = '\"'; // note", 2),
+        LintCase("runtime/runtime.c", "int x; /* note */", 1),
+        LintCase("stage0/src/a.rs", "fn f<'a>(x: &'a str) {} // note", 1),
+        LintCase("stage0/src/a.rs", "let x = r#\"\" //\"#;\n/// note", 2),
+        LintCase("stage0/src/a.rs", "#[doc = \"note\"]", 1),
+        LintCase("stage0/src/a.rs", "#[doc(hidden)]\n#![ doc = \"note\" ]", 2),
+        LintCase("build.sh", "#!/bin/sh\necho '#'\n# note", 3),
+        LintCase("build.sh", "echo $# ${#name} \\#\necho $# # note", 2),
+        LintCase(".github/workflows/check.yml", "run: echo abc#123", 0),
+        LintCase(".github/workflows/check.yml", "name: Check # note", 1),
+        LintCase("stage0/Cargo.toml", "name = \"#\"\n# note", 2),
+        LintCase("stage0/Cargo.lock", "# note", 1),
+        LintCase(".gitignore", "build/\n# note", 2)
+    ]
+    problems: list[u8] = []
+    for c in cases:
+        got = prose_line(c.path, c.source)
+        if got != c.line:
+            say(problems, c.path)
+            say(problems, " expected line ")
+            say_int(problems, c.line)
+            say(problems, ", got ")
+            say_int(problems, got)
+            problems.append("\n")
+    report(tally, len(problems) == 0, "checking comments and docstrings", problems)
+    notes: list[Note] = []
+    marked("tests/reject_a.para", "a = \"  #! literal\"\nb = '#'  #! expected int\n", notes)
+    report(tally, len(notes) == 1 and notes[0].line == 2 and notes[0].text == "expected int", "reading diagnostic markers outside strings", "")
+
 def main() -> int:
     diverges
     status = lint_repo()
@@ -125,13 +182,7 @@ def main() -> int:
     if len(argv) == 1 and argv[0] == "--lint":
         return 0
     tally = Tally(0, 0)
-    allowed: list[u8] = []
-    for path in ["docs/plan.md", "README", "notes.txt", "kernel/AGENTS.md", "log.rst"]:
-        if allowed_path(path):
-            say(allowed, path)
-            allowed.append("\n")
-    report(tally, len(allowed) == 0, "rejecting prose files", allowed)
-    report(tally, not instructions_only("- Always use Paradise.\n# Decisions\n"), "rejecting prose in AGENTS.md", "")
+    test_lint(tally)
     malformed = not proof_success("", True) and not proof_success("1 accepted, 0 rejected\nextra\n", True)
     malformed = malformed and not proof_success("proofs ok: ? declarations\n", False)
     malformed = malformed and not proof_success("proofs ok: declarations\n", False)
