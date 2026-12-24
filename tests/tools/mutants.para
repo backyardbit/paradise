@@ -78,7 +78,7 @@ def first_wrong(kernel: list[u8], accept: list[list[u8]], reject: list[list[u8]]
     diverges
     for f in accept:
         printed: list[u8] = []
-        if not accepts(kernel, f, "proofs ok: ", 120, printed):
+        if not accepts(kernel, f, 120, printed):
             return f.copy()
     for f in reject:
         problems: list[u8] = []
@@ -108,11 +108,13 @@ def main() -> int:
             chosen.append(i)
     accept: list[list[u8]] = []
     reject: list[list[u8]] = []
-    files_in("tests", "accept_", ".proof", accept)
-    files_in("tests", "reject_", ".proof", reject)
+    if not files_in("tests", "accept_", ".proof", accept):
+        return 1
+    if not files_in("tests", "reject_", ".proof", reject):
+        return 1
     fuzz = words("build/fuzz --count 1000 --kernel build/mutant --scratch build/mutant.proof")
     for f in accept:
-        if find_part(f, "deep", 0) < 0:
+        if f != "tests/accept_deep.proof":
             fuzz.append(f.copy())
     missed = 0
     for i in chosen:

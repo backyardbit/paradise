@@ -323,13 +323,15 @@ def recurse(env: list[Entry], t: Term) -> Step:
                     upto_cases = apps(head, args[0:n + 1 + count], 0)
                     out = apps(args[n + 1 + which], given, n)
                     ty = env[id].type
+                    declared = ty
                     for i in range(n):
                         ty = subst(pi_body(ty), args[i], 0)
+                        declared = pi_body(declared)
                     for i in range(n, len(given)):
-                        field = pi_domain(ty)
-                        if occurs(field, ind):
+                        # Substitution can put the inductive type in a nonrecursive field.
+                        if occurs(pi_domain(declared), ind):
                             domains: list[Term] = []
-                            last = field
+                            last = pi_domain(ty)
                             while is_pi(last):
                                 diverges
                                 domains.append(pi_domain(last))
@@ -344,6 +346,7 @@ def recurse(env: list[Entry], t: Term) -> Step:
                                 r = Term.Lam(domains[b], r)
                             out = Term.App(out, r)
                         ty = subst(pi_body(ty), given[i], 0)
+                        declared = pi_body(declared)
                     return Step(True, out)
                 case _:
                     return Step(False, t)

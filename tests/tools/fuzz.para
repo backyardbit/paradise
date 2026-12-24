@@ -737,13 +737,15 @@ GAVE_UP = 2
 BROKE = 3
 
 # What a checker makes of the proofs in the file at `path`, of which only the last can be wrong.
-# `yes` starts the output of a checker that accepts, and `no` ends the output of one that rejects just one.
-def ask(program: list[u8], path: list[u8], seconds: int, megabytes: int, yes: list[u8], no: list[u8], mut printed: list[u8]) -> int:
+def ask(program: list[u8], path: list[u8], seconds: int, megabytes: int, second: bool, mut printed: list[u8]) -> int:
     status = start([program.copy(), "check".copy(), path.copy()], printed, seconds, megabytes)
-    if status == 0 and starts_with(printed, yes):
+    if status == 0 and proof_success(printed, second):
         return SAYS_YES
-    if status == 1 and ends_with(trimmed(printed), no):
-        return SAYS_NO
+    if status == 1:
+        if second and ends_with(printed, ", 1 rejected\n"):
+            return SAYS_NO
+        if not second and starts_with(printed, "error: ") and ends_with(printed, "\n1 errors\n"):
+            return SAYS_NO
     # Running out of time, memory or stack is giving up, which is allowed. It is never an answer.
     if status == -2 or status == 134:
         return GAVE_UP
@@ -874,7 +876,7 @@ def main() -> int:
                 print()
                 return 2
             printed: list[u8] = []
-            want = ask(second, scratch, 5, 2048, "", ", 1 rejected", printed)
+            want = ask(second, scratch, 5, 2048, True, printed)
             if want == SAYS_YES:
                 yes += 1
             elif want == SAYS_NO:
@@ -888,9 +890,7 @@ def main() -> int:
                 print()
                 write(tail(printed, 300))
                 print()
-            got = ask(kernel, scratch, 10, megabytes, "proofs ok: ", "\n1 errors", printed)
-            if got == SAYS_NO and not starts_with(printed, "error: "):
-                got = BROKE
+            got = ask(kernel, scratch, 10, megabytes, False, printed)
             if got == GAVE_UP:
                 kernel_gave_up += 1
                 if want == SAYS_YES or want == SAYS_NO:

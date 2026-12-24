@@ -8,7 +8,7 @@ program() {
     name=$1
     shift
     stage0/target/release/stage0 "$@" > "build/$name.c"
-    clang -O2 -w $FLAGS "build/$name.c" -o "build/$name"
+    clang -O2 -w -pthread $FLAGS "build/$name.c" -o "build/$name"
 }
 FLAGS="$*"
 

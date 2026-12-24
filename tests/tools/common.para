@@ -84,16 +84,30 @@ def number(s: list[u8]) -> int:
     return n
 
 # The paths of the files in `dir` whose names start with `first` and end with `last`, in order.
-def files_in(dir: list[u8], first: list[u8], last: list[u8], mut out: list[list[u8]]):
+def files_in(dir: list[u8], first: list[u8], last: list[u8], mut out: list[list[u8]]) -> bool:
     names: list[list[u8]] = []
     if not list_dir(dir, names):
-        return
+        print("can't list ", end="")
+        write(dir)
+        print()
+        return False
+    before = len(out)
     for name in names:
         if starts_with(name, first) and ends_with(name, last) and len(name) >= len(first) + len(last):
             path = dir.copy()
             path.append("/")
             say(path, name)
             out.append(path)
+    if len(out) == before:
+        print("no tests matching ", end="")
+        write(dir)
+        print("/", end="")
+        write(first)
+        print("*", end="")
+        write(last)
+        print()
+        return False
+    return True
 
 # A line of a file, and something said about it.
 class Note:
@@ -194,11 +208,21 @@ def check_rejections(program: list[u8], file: list[u8], seconds: int, mut proble
         say(problems, tail(printed, 2000))
     return len(want)
 
-# Whether `program check file` accepts the file. Only one outcome counts: a crash, a timeout or anything
-# else is not an answer.
-def accepts(program: list[u8], file: list[u8], first: list[u8], seconds: int, mut printed: list[u8]) -> bool:
+def proof_success(printed: list[u8], second: bool) -> bool:
+    prefix = "proofs ok: "
+    suffix = " declarations\n"
+    if second:
+        prefix = ""
+        suffix = " accepted, 0 rejected\n"
+    if len(printed) <= len(prefix) + len(suffix):
+        return False
+    if not starts_with(printed, prefix) or not ends_with(printed, suffix):
+        return False
+    return number(printed[len(prefix):len(printed) - len(suffix)]) > 0
+
+def accepts(program: list[u8], file: list[u8], seconds: int, mut printed: list[u8]) -> bool:
     status = start([program.copy(), "check".copy(), file.copy()], printed, seconds, 0)
-    return status == 0 and starts_with(printed, first)
+    return status == 0 and proof_success(printed, False)
 
 # Random numbers that are the same on every run with the same seed.
 class Rng:
@@ -263,7 +287,7 @@ def build_program(files: list[list[u8]], flags: list[u8], c_path: list[u8], prog
         return False
     if not write_file(c_path, source):
         return False
-    argv = words("clang -w")
+    argv = words("clang -w -pthread")
     for flag in words(flags):
         argv.append(flag.copy())
     argv.append(c_path.copy())

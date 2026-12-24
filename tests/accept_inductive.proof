@@ -299,6 +299,8 @@ inductive Box (A : Type 1) : Type 1
 def unbox (A : Type 1) (b : Box A) : A := Box.rec[Type 1] A (fun (x : Box A) => A) (fun (a : A) => a) b
 def boxed_type : Box Type := Box.mk Type Nat
 def unboxed_value : unbox Type boxed_type := two
+def nested : Box (Box Type) := Box.mk (Box Type) boxed_type
+def unboxed_twice : unbox Type (unbox (Box Type) nested) := two
 
 inductive Sigma (A : Type) (B : A -> Type) : Type
 | pair (a : A) (b : B a) : Sigma A B

@@ -44,8 +44,10 @@ def prints(mut tally: Tally, file: list[u8]):
     source: list[u8] = []
     lines: list[list[u8]] = []
     want: list[u8] = []
-    if read_file(file, source):
-        split_lines(source, lines)
+    if not read_file(file, source):
+        report(tally, False, file, "can't read the example")
+        return
+    split_lines(source, lines)
     for line in lines:
         if starts_with(line, "# prints: "):
             say(want, line[10:len(line)])
@@ -70,8 +72,10 @@ def second_agrees(mut tally: Tally, file: list[u8]):
     diverges
     source: list[u8] = []
     want: list[Note] = []
-    if read_file(file, source):
-        marked(source, want)
+    if not read_file(file, source):
+        report(tally, False, file, "can't read the proofs")
+        return
+    marked(source, want)
     printed: list[u8] = []
     status = start(["build/second".copy(), "check".copy(), file.copy()], printed, 300, 0)
     lines: list[list[u8]] = []
@@ -83,7 +87,7 @@ def second_agrees(mut tally: Tally, file: list[u8]):
             colon = find_part(line, ":", 0)
             if colon > 5:
                 got.append(number(line[5:colon]))
-    ok = status == 0 or status == 1
+    ok = (status == 0 and proof_success(printed, True)) or status == 1
     if (status == 1) != (len(want) > 0):
         ok = False
     for w in want:
@@ -134,9 +138,21 @@ def main() -> int:
             allowed.append("\n")
     report(tally, len(allowed) == 0, "rejecting prose files", allowed)
     report(tally, not instructions_only("- Always use Paradise.\n# Decisions\n"), "rejecting prose in AGENTS.md", "")
+    malformed = not proof_success("", True) and not proof_success("1 accepted, 0 rejected\nextra\n", True)
+    malformed = malformed and not proof_success("proofs ok: ? declarations\n", False)
+    malformed = malformed and not proof_success("proofs ok: declarations\n", False)
+    malformed = malformed and not proof_success("proofs ok: 0 declarations\n", False)
+    report(tally, malformed, "rejecting malformed or empty proof summaries", "")
+    for checker in ["build/kernel", "build/second"]:
+        output: list[u8] = []
+        code = start([checker.copy(), "check".copy(), "tests/accept_core.proof".copy(), "tests".copy()], output, 30, 0)
+        name = checker.copy()
+        say(name, " rejects unreadable input")
+        report(tally, code == 2 and ends_with(output, "can't read tests\n"), name, output)
 
     found: list[list[u8]] = []
-    files_in("tests", "reject_", ".para", found)
+    if not files_in("tests", "reject_", ".para", found):
+        return 1
     for f in found:
         rejects(tally, "build/paradise", f, "")
 
@@ -167,7 +183,8 @@ def main() -> int:
     in_dir("tests/tools", "common lint run", runner)
     compiles(tally, "the source of this test runner", runner)
     examples: list[list[u8]] = []
-    files_in("examples", "", ".para", examples)
+    if not files_in("examples", "", ".para", examples):
+        return 1
     for f in examples:
         compiles(tally, f, [f.copy()])
     for f in examples:
@@ -180,8 +197,10 @@ def main() -> int:
     report(tally, built, "building the proof checker with sanitizers", "")
     reject: list[list[u8]] = []
     accept: list[list[u8]] = []
-    files_in("tests", "reject_", ".proof", reject)
-    files_in("tests", "accept_", ".proof", accept)
+    if not files_in("tests", "reject_", ".proof", reject):
+        return 1
+    if not files_in("tests", "accept_", ".proof", accept):
+        return 1
     for round in range(2):
         program = "build/kernel".copy()
         label = "".copy()
@@ -193,7 +212,7 @@ def main() -> int:
         for f in accept:
             printed: list[u8] = []
             # Only this exact outcome counts. A crash, a timeout or anything else is a failure.
-            ok = accepts(program, f, "proofs ok: ", 300, printed)
+            ok = accepts(program, f, 300, printed)
             name = f.copy()
             say(name, label)
             report(tally, ok, name, printed[0:min(len(printed), 3000)])
@@ -202,15 +221,13 @@ def main() -> int:
     # The files named `deep` take it too much memory.
     corpus: list[list[u8]] = []
     for f in reject:
-        if find_part(f, "deep", 0) < 0:
+        if f != "tests/reject_deep.proof":
             second_agrees(tally, f)
     for f in accept:
-        if find_part(f, "deep", 0) < 0:
+        if f != "tests/accept_deep.proof":
             second_agrees(tally, f)
             corpus.append(f.copy())
 
-    # Damaged proofs, on which the proof checker must agree with the second one. This is a short run.
-    # `build/fuzz --count 20000 --seed N FILE.proof...` is a long one.
     fuzzes(tally, "build/fuzz --count 400", "", corpus)
     fuzzes(tally, "build/fuzz --count 100 --sanitized --kernel build/test_kernel", ", with sanitizers", corpus)
 
