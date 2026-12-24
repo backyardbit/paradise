@@ -1,13 +1,3 @@
-# Tests the proof checker's tests: plants one bug at a time in a copy of kernel/, and reports any bug
-# that neither the accept and reject files nor the fuzzer notice.
-#
-#     build/mutants [NUMBER...]
-#
-# Every bug below makes the checker wrong, so every one must be caught. Add one here with each rule the
-# checker gains. It takes a while, so build/test doesn't run it.
-#
-# This file is joined with common.para.
-
 # A file of kernel/, the text to replace in it, and what to put there. The text must occur exactly once.
 class Bug:
     file: list[u8]

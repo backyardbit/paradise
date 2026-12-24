@@ -1,5 +1,4 @@
 # Computations that go deep: comparing these numbers takes recursion tens of thousands of calls deep.
-# The second checker in tests/oracle.py is too slow for this file, so the fuzzer leaves it alone.
 
 def Num : Type 1 := (A : Type) -> (A -> A) -> A -> A
 def zero : Num := fun (A : Type) (f : A -> A) (x : A) => x

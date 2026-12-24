@@ -1,12 +1,3 @@
-# The second proof checker, which exists to test the real one in kernel/.
-#
-# It follows the rules in docs/proof-checker.md and shares no code with kernel/. It also works differently:
-# it rewrites terms by substitution, it finds proofs by working out their types, and it builds recursors
-# out of terms with named holes. Where the two checkers disagree, one of them is wrong. Nothing may rely
-# on this one for a proof.
-#
-# This file reads the text of proofs into trees that still have names.
-
 T_END = 0
 T_NAME = 1
 T_NUMBER = 2

@@ -1,5 +1,3 @@
-# The rules of the second proof checker. tree.para says what this checker is for.
-#
 # Terms have their variables as distances to their binders, and computing is done by substitution.
 # Whether a term is a proof is found by working out its type, and the type of its type.
 

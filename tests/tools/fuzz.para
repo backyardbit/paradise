@@ -1,20 +1,3 @@
-# Compares the proof checker with the second one in tests/second/ on damaged proofs.
-#
-# It takes the declarations of the files given, changes one at random, and asks both checkers about it.
-# They must agree, and the proof checker must never crash. Most changes break the proof and a good share
-# don't, so this tests rejecting as much as accepting. It also makes up inductive types, of which about
-# half break a rule.
-#
-#     build/fuzz [--count N] [--seed S] [--kernel PATH] [--second PATH] [--sanitized] [--scratch FILE] FILE.proof...
-#
-# It prints each disagreement and then exits with status 1. A checker may give up on a proof by running
-# out of time, memory or stack. That is never an answer, and it is counted.
-#
-# Stage 0 never frees memory, so this program grows by about 20 MB for every thousand changes it tries.
-# For a very long run, start it several times with different seeds.
-#
-# This file is joined with tests/second/tree.para, for the syntax trees and their reader, and common.para.
-
 IS_NAME = 0
 IS_SORT = 1
 IS_REC = 2

@@ -1,6 +1,3 @@
-# What the test tools share: text, files, starting programs, and random numbers.
-# The tools are run from the top of the repository.
-
 def say(mut out: list[u8], s: list[u8]):
     for ch in s:
         out.append(ch)

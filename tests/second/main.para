@@ -1,8 +1,3 @@
-# The command line of the second proof checker: `second check FILE.proof...`
-#
-# It prints the line of each declaration that it rejects, and then how many it accepted and rejected.
-# The reasons it gives are for whoever is looking into a disagreement. They aren't tested.
-
 def line_of(text: list[u8], pos: int) -> int:
     line = 1
     for i in range(min(pos, len(text))):

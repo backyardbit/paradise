@@ -1,0 +1,41 @@
+def allowed_path(path: list[u8]) -> bool:
+    if ends_with(path, ".para") or ends_with(path, ".proof"):
+        return True
+    if starts_with(path, "stage0/src/") and ends_with(path, ".rs"):
+        return True
+    return path in words("AGENTS.md LICENSE .gitignore .github/workflows/check.yml build.sh runtime/runtime.c stage0/Cargo.toml stage0/Cargo.lock")
+
+def instructions_only(text: list[u8]) -> bool:
+    if len(text) == 0 or len(text) > 1024:
+        return False
+    lines: list[list[u8]] = []
+    split_lines(text, lines)
+    for line in lines:
+        rule = trimmed(line)
+        if not starts_with(rule, "- Always ") and not starts_with(rule, "- Never "):
+            return False
+    return True
+
+def lint_repo() -> int:
+    paths: list[u8] = []
+    status = run(words("git ls-files -z --cached --others --exclude-standard"), paths)
+    if status != 0 or len(paths) == 0 or paths[-1] != 0:
+        print("lint: could not list repository files")
+        return 1
+    failed = 0
+    start = 0
+    for i, ch in enumerate(paths):
+        if ch == 0:
+            path = paths[start:i]
+            start = i + 1
+            if not allowed_path(path):
+                write(path)
+                print(": only source, proof tests, build configuration, LICENSE and AGENTS.md belong in the repo")
+                failed = 1
+            elif path == "AGENTS.md":
+                text: list[u8] = []
+                ok = read_file(path, text)
+                if not ok or not instructions_only(text):
+                    print("AGENTS.md: use one '- Always ' or '- Never ' instruction per line, at most 1024 bytes total")
+                    failed = 1
+    return failed

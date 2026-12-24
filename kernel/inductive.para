@@ -1,9 +1,3 @@
-# Inductive types: the checks on a declaration, and the recursor that it gets.
-# docs/proof-checker.md gives the rules.
-#
-# The checks read the declaration as it is written, without computing anything, so a type that would
-# pass only after unfolding a definition is rejected. That is stricter than it has to be, and simpler.
-#
 # A declaration arrives in steps: `begin_inductive`, `add_constructor` for each constructor, and
 # `end_inductive`. If any step fails, `abandon` must take all of it back.
 

@@ -1,6 +1,3 @@
-# The terms of the proof checker's type theory. docs/proof-checker.md gives the rules.
-# This folder uses nothing from the rest of the compiler.
-
 # Universe levels above this are rejected, so that arithmetic on them can't overflow.
 MAX_LEVEL = 1000000
 
