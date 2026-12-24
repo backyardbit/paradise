@@ -1,0 +1,407 @@
+def occurs(t: Term, low: int, high: int) -> bool:
+    diverges
+    match t:
+        case Var(_):
+            return False
+        case Sort(_):
+            return False
+        case Const(id):
+            return low <= id <= high
+        case Rec(ind, _):
+            return low <= ind <= high
+        case Pi(_, domain, body):
+            return occurs(domain, low, high) or occurs(body, low, high)
+        case Lam(_, domain, body):
+            return occurs(domain, low, high) or occurs(body, low, high)
+        case App(fn, arg):
+            return occurs(fn, low, high) or occurs(arg, low, high)
+        case Let(_, type, value, body):
+            return occurs(type, low, high) or occurs(value, low, high) or occurs(body, low, high)
+
+def count_pis(t: Term) -> int:
+    diverges
+    match t:
+        case Pi(_, _, body):
+            return 1 + count_pis(body)
+        case _:
+            return 0
+
+def final_sort(t: Term) -> int:
+    diverges
+    match t:
+        case Pi(_, _, body):
+            return final_sort(body)
+        case Sort(level):
+            return level
+        case _:
+            return -1
+
+def spine(t: Term, mut args: list[Term]) -> Term:
+    diverges
+    match t:
+        case App(fn, arg):
+            head = spine(fn, args)
+            args.append(arg)
+            return head
+        case _:
+            return t
+
+def under_first(t: Term, count: int, body: Term) -> Term:
+    diverges
+    if count <= 0:
+        return body
+    match t:
+        case Pi(name, domain, rest):
+            return Term.Pi(name, domain, under_first(rest, count - 1, body))
+        case _:
+            return Term.Const(-1)
+
+def pi_name(t: Value) -> int:
+    match t:
+        case Pi(name, _, _, _):
+            return name
+        case _:
+            return -1
+
+def pi_domain(ds: list[Decl], t: Value) -> Value:
+    diverges
+    match t:
+        case Pi(_, env, domain, _):
+            return eval(ds, env, domain)
+        case _:
+            return Value.Bad
+
+def pi_result(ds: list[Decl], t: Value, x: Value) -> Value:
+    diverges
+    match t:
+        case Pi(_, env, _, body):
+            return eval(ds, Env.Bind(x, env), body)
+        case _:
+            return Value.Bad
+
+SHAPE_OK = 0
+SHAPE_OTHER = 1
+SHAPE_PARAMS = 2
+SHAPE_INDEX = 3
+SHAPE_NEGATIVE = 4
+
+def self_shape(t: Term, ind: int, params: int, indices: int, size: int) -> int:
+    diverges
+    args: list[Term] = []
+    head = spine(t, args)
+    match head:
+        case Const(id):
+            if id != ind or len(args) != params + indices:
+                return SHAPE_OTHER
+        case _:
+            return SHAPE_OTHER
+    for i in range(params):
+        match args[i]:
+            case Var(index):
+                if index != size - 1 - i:
+                    return SHAPE_PARAMS
+            case _:
+                return SHAPE_PARAMS
+    for i in range(params, len(args)):
+        if occurs(args[i], ind, ind):
+            return SHAPE_INDEX
+    return SHAPE_OK
+
+def positive(t: Term, ind: int, params: int, indices: int, size: int) -> int:
+    diverges
+    match t:
+        case Pi(_, domain, body):
+            if occurs(domain, ind, ind):
+                return SHAPE_NEGATIVE
+            return positive(body, ind, params, indices, size + 1)
+        case _:
+            why = self_shape(t, ind, params, indices, size)
+            if why == SHAPE_OTHER:
+                return SHAPE_NEGATIVE
+            return why
+
+def shape_error(mut k: Kernel, ind: int, why: int):
+    m = "`".copy()
+    put_name(m, k.names, k.decls[ind].name)
+    if why == SHAPE_OTHER:
+        put(m, "`, with all of its arguments, is what a constructor of `")
+        put_name(m, k.names, k.decls[ind].name)
+        put(m, "` must produce")
+    elif why == SHAPE_PARAMS:
+        put(m, "` must get its own parameters, unchanged, wherever its constructors use it")
+    elif why == SHAPE_INDEX:
+        put(m, "` can't be used in its own indices")
+    else:
+        put(m, "` isn't strictly positive here: an argument may be a `")
+        put_name(m, k.names, k.decls[ind].name)
+        put(m, "` or a function that returns one, and nothing else that uses it")
+    k.fail(m)
+
+def field_counts(type: Term, ind: int, mut counts: list[int]):
+    diverges
+    match type:
+        case Pi(_, domain, body):
+            if occurs(domain, ind, ind):
+                counts.append(count_pis(domain))
+            else:
+                counts.append(-1)
+            field_counts(body, ind, counts)
+        case _:
+            pass
+
+def under(ds: list[Decl], size: int, t: Value, f: Value, to: Value, binders: int, params: int, function: bool) -> Term:
+    diverges
+    if binders > 0:
+        match t:
+            case Pi(name, env, domain, body):
+                d = eval(ds, env, domain)
+                x = fresh(size, name, d)
+                inner = under(ds, size + 1, eval(ds, Env.Bind(x, env), body), apply(ds, f, x), to, binders - 1, params, function)
+                if function:
+                    return Term.Lam(name, quote(ds, size, d), inner)
+                return Term.Pi(name, quote(ds, size, d), inner)
+            case _:
+                return Term.Const(-1)
+    match t:
+        case Rigid(_, args):
+            r = to
+            for i in range(params, len(args)):
+                r = apply(ds, r, args[i])
+            return quote(ds, size, apply(ds, r, f))
+        case _:
+            return Term.Const(-1)
+
+def make_rule(ds: list[Decl], ind: int, type: Term, whole: Value, fields: int) -> Term:
+    diverges
+    d = ds[ind]
+    size = 0
+    t = whole
+    for i in range(d.params):
+        p = fresh(size, pi_name(t), pi_domain(ds, t))
+        t = pi_result(ds, t, p)
+        size += 1
+    to = fresh(size, -1, Value.Bad)
+    size += 2
+    counts: list[int] = []
+    field_counts(type, ind, counts)
+    xs: list[Value] = []
+    types: list[Value] = []
+    for j in range(fields):
+        dom = pi_domain(ds, t)
+        x = fresh(size, pi_name(t), dom)
+        xs.append(x)
+        types.append(dom)
+        t = pi_result(ds, t, x)
+        size += 1
+    rule = Term.Var(fields)
+    for j in range(fields):
+        rule = Term.App(rule, Term.Var(fields - 1 - j))
+    for j in range(fields):
+        if j < len(counts) and counts[j] >= 0:
+            rule = Term.App(rule, under(ds, size, types[j], xs[j], to, counts[j], d.params, True))
+    return rule
+
+def case_type(ds: list[Decl], size0: int, ind: int, ctor: int, params: list[Value], motive: Value, ih: int) -> Term:
+    diverges
+    d = ds[ind]
+    c = ds[ctor]
+    size = size0
+    t = c.type_value
+    made = c.value
+    for p in params:
+        t = pi_result(ds, t, p)
+        made = apply(ds, made, p)
+    counts: list[int] = []
+    field_counts(under_params(c.type, d.params), ind, counts)
+    names: list[int] = []
+    domains: list[Term] = []
+    xs: list[Value] = []
+    types: list[Value] = []
+    for j in range(c.fields):
+        dom = pi_domain(ds, t)
+        x = fresh(size, pi_name(t), dom)
+        names.append(pi_name(t))
+        domains.append(quote(ds, size, dom))
+        xs.append(x)
+        types.append(dom)
+        t = pi_result(ds, t, x)
+        made = apply(ds, made, x)
+        size += 1
+    for j in range(c.fields):
+        if j < len(counts) and counts[j] >= 0:
+            names.append(ih)
+            domains.append(under(ds, size, types[j], xs[j], motive, counts[j], d.params, False))
+            size += 1
+    body = Term.Const(-1)
+    match t:
+        case Rigid(_, args):
+            r = motive
+            for i in range(d.params, len(args)):
+                r = apply(ds, r, args[i])
+            body = quote(ds, size, apply(ds, r, made))
+        case _:
+            pass
+    return wrap(names, domains, body, False)
+
+def under_params(t: Term, count: int) -> Term:
+    diverges
+    if count <= 0:
+        return t
+    match t:
+        case Pi(_, _, body):
+            return under_params(body, count - 1)
+        case _:
+            return Term.Const(-1)
+
+def motive_type(ds: list[Decl], size: int, arity: Value, made: Value, indices: int, major: int) -> Term:
+    diverges
+    if indices > 0:
+        match arity:
+            case Pi(name, env, domain, body):
+                dom = eval(ds, env, domain)
+                x = fresh(size, name, dom)
+                rest = motive_type(ds, size + 1, eval(ds, Env.Bind(x, env), body), apply(ds, made, x), indices - 1, major)
+                return Term.Pi(name, quote(ds, size, dom), rest)
+            case _:
+                return Term.Const(-1)
+    return Term.Pi(major, quote(ds, size, made), Term.Sort(-1))
+
+def make_recursor(ds: list[Decl], ind: int, ctors: int, motive_name: int, ih: int, major: int) -> Term:
+    diverges
+    d = ds[ind]
+    names: list[int] = []
+    domains: list[Term] = []
+    params: list[Value] = []
+    size = 0
+    t = d.type_value
+    made = d.value
+    for i in range(d.params):
+        dom = pi_domain(ds, t)
+        p = fresh(size, pi_name(t), dom)
+        names.append(pi_name(t))
+        domains.append(quote(ds, size, dom))
+        params.append(p)
+        t = pi_result(ds, t, p)
+        made = apply(ds, made, p)
+        size += 1
+    names.append(motive_name)
+    domains.append(motive_type(ds, size, t, made, d.indices, major))
+    motive = fresh(size, motive_name, Value.Bad)
+    size += 1
+    for j in range(ctors):
+        names.append(ds[ind + 1 + j].name)
+        domains.append(case_type(ds, size, ind, ind + 1 + j, params, motive, ih))
+        size += 1
+    result = motive
+    for i in range(d.indices):
+        dom = pi_domain(ds, t)
+        x = fresh(size, pi_name(t), dom)
+        names.append(pi_name(t))
+        domains.append(quote(ds, size, dom))
+        t = pi_result(ds, t, x)
+        made = apply(ds, made, x)
+        result = apply(ds, result, x)
+        size += 1
+    names.append(major)
+    domains.append(quote(ds, size, made))
+    result = apply(ds, result, fresh(size, major, made))
+    return wrap(names, domains, quote(ds, size + 1, result), False)
+
+def declaring(k: Kernel, ind: int) -> bool:
+    return 0 <= ind < len(k.decls) and k.decls[ind].kind == D_IND and k.decls[ind].ctors < 0
+
+def begin_inductive(mut k: Kernel, name: int, pnames: list[int], pdomains: list[Term], arity: Term):
+    diverges
+    full = wrap(pnames, pdomains, arity, False)
+    infer_sort(k, Ctx(Env.Empty, Scope.Empty, 0), full)
+    if k.failed:
+        return
+    level = final_sort(arity)
+    if level < 0:
+        k.fail("an inductive type must be declared in `Prop` or `Type`, as in `inductive Vec (A : Type) : Nat -> Type`")
+        return
+    id = len(k.decls)
+    tv = eval(k.decls, Env.Empty, full)
+    k.decls.append(Decl(name, D_IND, full, tv, Value.Rigid(Head.Const(id), []), False, id, len(pnames), count_pis(arity), level, -1, 0, Term.Sort(0), Term.Sort(0)))
+
+def add_constructor(mut k: Kernel, ind: int, name: int, type: Term):
+    diverges
+    if not declaring(k, ind):
+        k.fail("no inductive type is being declared")
+        return
+    d = k.decls[ind]
+    if occurs(type, ind + 1, len(k.decls)):
+        k.fail("a constructor's type can't use the other constructors of its type")
+        return
+    c = Ctx(Env.Empty, Scope.Empty, 0)
+    params = d.type_value
+    for i in range(d.params):
+        c = bind(c, pi_name(params), pi_domain(k.decls, params))
+        params = pi_result(k.decls, params, lookup(c.env, 0))
+    fields = 0
+    rest = type
+    more = True
+    while more:
+        diverges
+        match rest:
+            case Pi(field, domain, body):
+                level = infer_sort(k, c, domain)
+                if k.failed:
+                    return
+                if d.level != 0 and level > d.level:
+                    m = "this constructor takes a `".copy()
+                    put_term(m, k.names, k.decls, c.scope, domain, 0)
+                    put(m, "`, which is in `")
+                    put_sort(m, level)
+                    put(m, "`, and that is too large for a type in `")
+                    put_sort(m, d.level)
+                    put(m, "`")
+                    k.fail(m)
+                    return
+                if occurs(domain, ind, ind):
+                    why = positive(domain, ind, d.params, d.indices, c.size)
+                    if why != SHAPE_OK:
+                        shape_error(k, ind, why)
+                        return
+                c = bind(c, field, eval(k.decls, c.env, domain))
+                fields += 1
+                rest = body
+            case _:
+                more = False
+    shape = self_shape(rest, ind, d.params, d.indices, c.size)
+    if shape != SHAPE_OK:
+        shape_error(k, ind, shape)
+        return
+    infer_sort(k, c, rest)
+    if k.failed:
+        return
+    full = under_first(d.type, d.params, type)
+    tv = eval(k.decls, Env.Empty, full)
+    rule = make_rule(k.decls, ind, type, tv, fields)
+    if occurs(rule, -1, -1):
+        k.fail("the proof checker couldn't make this constructor's computation rule, which is a bug in it")
+        return
+    id = len(k.decls)
+    k.decls.append(Decl(name, D_CTOR, full, tv, Value.Rigid(Head.Const(id), []), d.level == 0, ind, d.params, 0, 0, 0, fields, rule, Term.Sort(0)))
+
+def end_inductive(mut k: Kernel, ind: int, motive: int, ih: int, major: int):
+    diverges
+    if not declaring(k, ind):
+        k.fail("no inductive type is being declared")
+        return
+    d = k.decls[ind]
+    ctors = len(k.decls) - ind - 1
+    for i in range(ctors):
+        if k.decls[ind + 1 + i].kind != D_CTOR or k.decls[ind + 1 + i].ind != ind:
+            k.fail("an inductive type's constructors must come right after it")
+            return
+    rec = make_recursor(k.decls, ind, ctors, motive, ih, major)
+    k.decls[ind] = Decl(d.name, D_IND, d.type, d.type_value, d.value, False, ind, d.params, d.indices, d.level, ctors, 0, Term.Sort(0), rec)
+    infer_sort(k, Ctx(Env.Empty, Scope.Empty, 0), with_level(rec, 0))
+    if k.failed:
+        k.why = "the proof checker made a recursor for this type that doesn't check, which is a bug in it".copy()
+
+def abandon(mut k: Kernel, start: int):
+    while len(k.decls) > start and start >= 0:
+        decreases len(k.decls)
+        k.decls.pop()

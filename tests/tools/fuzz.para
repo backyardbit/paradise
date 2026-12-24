@@ -1,0 +1,894 @@
+IS_NAME = 0
+IS_SORT = 1
+IS_REC = 2
+IS_APP = 3
+IS_FUN = 4
+IS_PI = 5
+IS_LET = 6
+
+def kind_of(t: Tree) -> int:
+    match t:
+        case Name(_):
+            return IS_NAME
+        case Sort(_):
+            return IS_SORT
+        case Rec(_, _, _):
+            return IS_REC
+        case App(_, _):
+            return IS_APP
+        case Fun(_, _, _):
+            return IS_FUN
+        case Pi(_, _, _):
+            return IS_PI
+        case Let(_, _, _, _):
+            return IS_LET
+
+def child_count(t: Tree) -> int:
+    match t:
+        case App(_, _):
+            return 2
+        case Fun(_, _, _):
+            return 2
+        case Pi(_, _, _):
+            return 2
+        case Let(_, _, _, _):
+            return 3
+        case _:
+            return 0
+
+def child(t: Tree, i: int) -> Tree:
+    match t:
+        case App(f, a):
+            if i == 0:
+                return f
+            return a
+        case Fun(_, domain, body):
+            if i == 0:
+                return domain
+            return body
+        case Pi(_, domain, body):
+            if i == 0:
+                return domain
+            return body
+        case Let(_, type, value, body):
+            if i == 0:
+                return type
+            if i == 1:
+                return value
+            return body
+        case _:
+            return t
+
+def with_child(t: Tree, i: int, new: Tree) -> Tree:
+    match t:
+        case App(f, a):
+            if i == 0:
+                return Tree.App(new, a)
+            return Tree.App(f, new)
+        case Fun(x, domain, body):
+            if i == 0:
+                return Tree.Fun(x, new, body)
+            return Tree.Fun(x, domain, new)
+        case Pi(x, domain, body):
+            if i == 0:
+                return Tree.Pi(x, new, body)
+            return Tree.Pi(x, domain, new)
+        case Let(x, type, value, body):
+            if i == 0:
+                return Tree.Let(x, new, value, body)
+            if i == 1:
+                return Tree.Let(x, type, new, body)
+            return Tree.Let(x, type, value, new)
+        case _:
+            return t
+
+def size(t: Tree) -> int:
+    diverges
+    n = 1
+    for i in range(child_count(t)):
+        n += size(child(t, i))
+    return n
+
+def get_at(t: Tree, k: int) -> Tree:
+    diverges
+    left = k - 1
+    if k <= 0:
+        return t
+    for i in range(child_count(t)):
+        n = size(child(t, i))
+        if left < n:
+            return get_at(child(t, i), left)
+        left -= n
+    return t
+
+def put_at(t: Tree, k: int, new: Tree) -> Tree:
+    diverges
+    left = k - 1
+    if k <= 0:
+        return new
+    for i in range(child_count(t)):
+        n = size(child(t, i))
+        if left < n:
+            return with_child(t, i, put_at(child(t, i), left, new))
+        left -= n
+    return t
+
+def names_in(t: Tree, mut out: list[int]):
+    diverges
+    match t:
+        case Name(x):
+            out.append(x)
+        case _:
+            for i in range(child_count(t)):
+                names_in(child(t, i), out)
+
+def same_tree(a: Tree, b: Tree) -> bool:
+    diverges
+    match a:
+        case Name(x):
+            match b:
+                case Name(y):
+                    return x == y
+                case _:
+                    return False
+        case Sort(x):
+            match b:
+                case Sort(y):
+                    return x == y
+                case _:
+                    return False
+        case Rec(_, x, level):
+            match b:
+                case Rec(_, y, level2):
+                    return x == y and level == level2
+                case _:
+                    return False
+        case App(_, _):
+            match b:
+                case App(_, _):
+                    return same_tree(child(a, 0), child(b, 0)) and same_tree(child(a, 1), child(b, 1))
+                case _:
+                    return False
+        case Fun(x, _, _):
+            match b:
+                case Fun(y, _, _):
+                    return x == y and same_tree(child(a, 0), child(b, 0)) and same_tree(child(a, 1), child(b, 1))
+                case _:
+                    return False
+        case Pi(x, _, _):
+            match b:
+                case Pi(y, _, _):
+                    return x == y and same_tree(child(a, 0), child(b, 0)) and same_tree(child(a, 1), child(b, 1))
+                case _:
+                    return False
+        case Let(x, _, _, _):
+            match b:
+                case Let(y, _, _, _):
+                    if x != y or not same_tree(child(a, 0), child(b, 0)):
+                        return False
+                    return same_tree(child(a, 1), child(b, 1)) and same_tree(child(a, 2), child(b, 2))
+                case _:
+                    return False
+
+def same_binders(a: list[Binder], b: list[Binder]) -> bool:
+    diverges
+    if len(a) != len(b):
+        return False
+    for i in range(len(a)):
+        if a[i].name != b[i].name or not same_tree(a[i].domain, b[i].domain):
+            return False
+    return True
+
+def same_decl(a: Decl, b: Decl) -> bool:
+    diverges
+    if a.kind != b.kind or a.name != b.name or not same_binders(a.binders, b.binders):
+        return False
+    if not same_tree(a.type, b.type) or len(a.ctors) != len(b.ctors):
+        return False
+    if a.kind != D_INDUCTIVE and not same_tree(a.value, b.value):
+        return False
+    for i in range(len(a.ctors)):
+        if a.ctors[i].name != b.ctors[i].name or not same_binders(a.ctors[i].binders, b.ctors[i].binders):
+            return False
+        if not same_tree(a.ctors[i].type, b.ctors[i].type):
+            return False
+    return True
+
+def show_sort(level: int, mut out: list[u8]):
+    diverges
+    if level == 0:
+        say(out, "Prop")
+    else:
+        say(out, "Type")
+        if level > 1:
+            out.append(" ")
+            say_int(out, level - 1)
+
+def show(ns: Names, t: Tree, tight: int, mut out: list[u8]):
+    diverges
+    match t:
+        case Name(x):
+            say(out, ns.all[x])
+        case Sort(level):
+            if tight == 2 and level > 1:
+                out.append("(")
+            show_sort(level, out)
+            if tight == 2 and level > 1:
+                out.append(")")
+        case Rec(_, type, level):
+            say(out, ns.all[type])
+            say(out, ".rec[")
+            show_sort(level, out)
+            out.append("]")
+        case App(f, a):
+            if tight == 2:
+                out.append("(")
+            show(ns, f, 1, out)
+            out.append(" ")
+            show(ns, a, 2, out)
+            if tight == 2:
+                out.append(")")
+        case Fun(x, domain, body):
+            if tight > 0:
+                out.append("(")
+            say(out, "fun (")
+            say(out, ns.all[x])
+            say(out, " : ")
+            show(ns, domain, 0, out)
+            say(out, ") => ")
+            show(ns, body, 0, out)
+            if tight > 0:
+                out.append(")")
+        case Pi(x, domain, body):
+            if tight > 0:
+                out.append("(")
+            if x >= 0:
+                out.append("(")
+                say(out, ns.all[x])
+                say(out, " : ")
+                show(ns, domain, 0, out)
+                out.append(")")
+            else:
+                show(ns, domain, 1, out)
+            say(out, " -> ")
+            show(ns, body, 0, out)
+            if tight > 0:
+                out.append(")")
+        case Let(x, type, value, body):
+            if tight > 0:
+                out.append("(")
+            say(out, "let ")
+            say(out, ns.all[x])
+            say(out, " : ")
+            show(ns, type, 0, out)
+            say(out, " := ")
+            show(ns, value, 0, out)
+            say(out, " in ")
+            show(ns, body, 0, out)
+            if tight > 0:
+                out.append(")")
+
+def show_binders(ns: Names, bs: list[Binder], mut out: list[u8]):
+    diverges
+    for b in bs:
+        say(out, " (")
+        say(out, ns.all[b.name])
+        say(out, " : ")
+        show(ns, b.domain, 0, out)
+        out.append(")")
+
+def show_decl(ns: Names, d: Decl, mut out: list[u8]):
+    diverges
+    if d.kind == D_INDUCTIVE:
+        say(out, "inductive ")
+    elif d.kind == D_THEOREM:
+        say(out, "theorem ")
+    else:
+        say(out, "def ")
+    say(out, ns.all[d.name])
+    show_binders(ns, d.binders, out)
+    say(out, " : ")
+    show(ns, d.type, 0, out)
+    if d.kind != D_INDUCTIVE:
+        say(out, " := ")
+        show(ns, d.value, 0, out)
+    for c in d.ctors:
+        full = ns.all[c.name].copy()
+        say(out, "\n| ")
+        say(out, full[len(ns.all[d.name]) + 1:len(full)])
+        show_binders(ns, c.binders, out)
+        say(out, " : ")
+        show(ns, c.type, 0, out)
+
+class Corpus:
+    pool: list[Tree]
+    names: list[int]
+    types: list[int]
+    x: int
+
+M_BORROW = 0
+M_LOCAL = 1
+M_NAME = 2
+M_SORT = 3
+M_DROP = 4
+M_ARROW = 5
+M_REC = 6
+M_SWAP = 7
+M_ARGUMENT = 8
+M_FUNCTION = 9
+M_REPEAT = 10
+M_BODY = 11
+M_FLIP = 12
+M_DOMAIN = 13
+M_INLINE = 14
+
+def add_kinds(mut kinds: list[int], more: list[int], times: int):
+    for i in range(times):
+        for k in more:
+            kinds.append(k)
+
+def swapped(mut rng: Rng, old: Tree) -> Tree:
+    match old:
+        case App(f, a):
+            match f:
+                case App(g, b):
+                    if rng.chance(70):
+                        return Tree.App(Tree.App(g, a), b)
+                case _:
+                    pass
+            return Tree.App(a, f)
+        case _:
+            return old
+
+def flipped(old: Tree, x_name: int) -> Tree:
+    match old:
+        case Fun(x, domain, body):
+            return Tree.Pi(x, domain, body)
+        case Pi(x, domain, body):
+            if x < 0:
+                return Tree.Fun(x_name, domain, body)
+            return Tree.Fun(x, domain, body)
+        case _:
+            return old
+
+def inlined(old: Tree) -> Tree:
+    match old:
+        case Let(x, type, value, body):
+            return Tree.App(Tree.Fun(x, type, body), value)
+        case _:
+            return old
+
+def recursor(mut ns: Names, type: int, level: int) -> Tree:
+    full = ns.all[type].copy()
+    say(full, ".rec")
+    id = intern(ns, full)
+    return Tree.Rec(id, type, level)
+
+def mutate(mut rng: Rng, mut ns: Names, cp: Corpus, t: Tree) -> Tree:
+    diverges
+    at = rng.below(size(t))
+    old = get_at(t, at)
+    what = kind_of(old)
+    kinds = [M_BORROW, M_LOCAL, M_NAME, M_SORT, M_DROP, M_ARROW]
+    if len(cp.types) > 0:
+        if what == IS_REC:
+            add_kinds(kinds, [M_REC], 6)
+        else:
+            add_kinds(kinds, [M_REC], 1)
+    if what == IS_APP:
+        add_kinds(kinds, [M_SWAP, M_ARGUMENT, M_FUNCTION, M_REPEAT], 2)
+    if what == IS_FUN or what == IS_PI:
+        add_kinds(kinds, [M_BODY, M_FLIP, M_DOMAIN], 2)
+    if what == IS_LET:
+        add_kinds(kinds, [M_BODY, M_INLINE], 1)
+    if what == IS_SORT:
+        add_kinds(kinds, [M_SORT], 4)
+    if what == IS_NAME:
+        add_kinds(kinds, [M_NAME], 4)
+    pick = rng.below(len(kinds))
+    kind = kinds[pick]
+    new = old
+    if kind == M_BORROW:
+        pick = rng.below(len(cp.pool))
+        new = cp.pool[pick]
+    elif kind == M_REC:
+        pick = rng.below(len(cp.types))
+        type = cp.types[pick]
+        match old:
+            case Rec(_, same, _):
+                if rng.chance(70):
+                    type = same
+            case _:
+                pass
+        levels = [0, 0, 1, 1, 2]
+        pick = rng.below(len(levels))
+        new = recursor(ns, type, levels[pick])
+    elif kind == M_ARROW:
+        pick = rng.below(len(cp.pool))
+        if rng.chance(50):
+            new = Tree.Pi(-1, old, cp.pool[pick])
+        else:
+            new = Tree.Pi(-1, cp.pool[pick], old)
+    elif kind == M_LOCAL:
+        pick = rng.below(size(t))
+        new = get_at(t, pick)
+    elif kind == M_NAME:
+        found: list[int] = []
+        names_in(t, found)
+        for x in cp.names:
+            found.append(x)
+        pick = rng.below(len(found))
+        new = Tree.Name(found[pick])
+    elif kind == M_SORT:
+        sorts = [0, 0, 1, 1, 2, 3, MAX_LEVEL, MAX_LEVEL + 1]
+        pick = rng.below(len(sorts))
+        new = Tree.Sort(sorts[pick])
+    elif kind == M_DROP:
+        if child_count(old) > 0:
+            pick = rng.below(child_count(old))
+            new = child(old, pick)
+        else:
+            new = Tree.Sort(0)
+    elif kind == M_SWAP:
+        new = swapped(rng, old)
+    elif kind == M_ARGUMENT:
+        new = child(old, 1)
+    elif kind == M_FUNCTION:
+        new = child(old, 0)
+    elif kind == M_REPEAT:
+        new = Tree.App(old, child(old, 1))
+    elif kind == M_BODY:
+        new = child(old, child_count(old) - 1)
+    elif kind == M_FLIP:
+        new = flipped(old, cp.x)
+    elif kind == M_DOMAIN:
+        pick = rng.below(len(cp.pool))
+        new = with_child(old, 0, cp.pool[pick])
+    else:
+        new = inlined(old)
+    return put_at(t, at, new)
+
+def copy_binders(bs: list[Binder]) -> list[Binder]:
+    out: list[Binder] = []
+    for b in bs:
+        out.append(Binder(b.name, b.domain))
+    return out
+
+def copy_ctor(c: Ctor) -> Ctor:
+    return Ctor(c.name, copy_binders(c.binders), c.type, c.pos, c.ok)
+
+def mutate_definition(mut rng: Rng, mut ns: Names, cp: Corpus, d: Decl) -> Decl:
+    diverges
+    out = Decl(d.kind, d.name, copy_binders(d.binders), d.type, d.value, [], d.pos, True)
+    part = rng.below(100)
+    if part < 5:
+        if out.kind == D_THEOREM:
+            out.kind = D_DEF
+        else:
+            out.kind = D_THEOREM
+    elif part < 15 and len(out.binders) > 0:
+        i = rng.below(len(out.binders))
+        domain = mutate(rng, ns, cp, out.binders[i].domain)
+        out.binders[i].domain = domain
+    elif part < 45:
+        type = mutate(rng, ns, cp, out.type)
+        out.type = type
+    else:
+        value = mutate(rng, ns, cp, out.value)
+        out.value = value
+    return out
+
+def mutate_inductive(mut rng: Rng, mut ns: Names, cp: Corpus, d: Decl) -> Decl:
+    diverges
+    out = Decl(d.kind, d.name, copy_binders(d.binders), d.type, d.value, [], d.pos, True)
+    count = len(d.ctors)
+    part = rng.below(100)
+    order: list[int] = []
+    for i in range(count):
+        order.append(i)
+    changed = -1
+    if part < 10 and len(out.binders) > 0:
+        which = rng.below(len(out.binders))
+        domain = mutate(rng, ns, cp, out.binders[which].domain)
+        out.binders[which].domain = domain
+    elif part < 25 or count == 0:
+        type = mutate(rng, ns, cp, out.type)
+        out.type = type
+    elif part < 30:
+        gone = rng.below(count)
+        order = []
+        for i in range(count):
+            if i != gone:
+                order.append(i)
+    elif part < 35:
+        at = rng.below(count + 1)
+        twice = rng.below(count)
+        order = []
+        for i in range(count + 1):
+            if i == at:
+                order.append(twice)
+            if i < count:
+                order.append(i)
+    elif part < 40:
+        order = []
+        left: list[int] = []
+        for i in range(count):
+            left.append(i)
+        while len(left) > 0:
+            diverges
+            at = rng.below(len(left))
+            order.append(left[at])
+            left[at] = left[len(left) - 1]
+            left.pop()
+    else:
+        changed = rng.below(count)
+    for i in order:
+        c = copy_ctor(d.ctors[i])
+        if i == changed:
+            in_binder = rng.chance(30)
+            if len(c.binders) > 0 and in_binder:
+                j = rng.below(len(c.binders))
+                domain = mutate(rng, ns, cp, c.binders[j].domain)
+                c.binders[j].domain = domain
+            else:
+                type = mutate(rng, ns, cp, c.type)
+                c.type = type
+        out.ctors.append(c)
+    return out
+
+class Shape:
+    t: int
+    p: int
+    params: list[int]
+    indices: int
+
+def own(mut rng: Rng, sh: Shape, scope: list[int]) -> Tree:
+    diverges
+    args: list[Tree] = []
+    for x in sh.params:
+        args.append(Tree.Name(x))
+    wrong = rng.chance(8)
+    if len(args) > 0 and wrong:
+        at = rng.below(len(args))
+        other = small(rng, sh, scope, 1)
+        args[at] = other
+    if rng.chance(4):
+        fewer = rng.chance(50)
+        if len(args) > 0 and fewer:
+            args.pop()
+        else:
+            more = small(rng, sh, scope, 1)
+            args.append(more)
+    for i in range(sh.indices):
+        index = small(rng, sh, scope, 1)
+        args.append(index)
+    t = Tree.Name(sh.t)
+    for a in args:
+        t = Tree.App(t, a)
+    return t
+
+def small(mut rng: Rng, sh: Shape, scope: list[int], depth: int) -> Tree:
+    diverges
+    r = rng.below(100)
+    if depth > 0 and r < 35:
+        left = small(rng, sh, scope, depth - 1)
+        right = small(rng, sh, scope, depth - 1)
+        return Tree.Pi(-1, left, right)
+    if r < 55:
+        if depth > 0:
+            whole = own(rng, sh, scope)
+            return whole
+        if len(sh.params) == 0 and sh.indices == 0:
+            return Tree.Name(sh.t)
+        return Tree.Sort(0)
+    if r < 70 and len(scope) > 0:
+        i = rng.below(len(scope))
+        return Tree.Name(scope[i])
+    if r < 80:
+        return Tree.Pi(sh.p, Tree.Sort(0), Tree.Name(sh.p))
+    sorts = [0, 0, 1]
+    i = rng.below(len(sorts))
+    return Tree.Sort(sorts[i])
+
+def numbered(mut ns: Names, first: list[u8], n: int) -> int:
+    diverges
+    s = first.copy()
+    say_int(s, n)
+    id = intern(ns, s)
+    return id
+
+def random_inductive(mut rng: Rng, mut ns: Names) -> Decl:
+    diverges
+    t = intern(ns, "T")
+    p = intern(ns, "P")
+    a = intern(ns, "A")
+    b = intern(ns, "B")
+    sh = Shape(t, p, [], 0)
+    binders: list[Binder] = []
+    counts = [0, 0, 1, 1, 2]
+    pick = rng.below(len(counts))
+    sorts = [1, 1, 1, 2, 0]
+    for i in range(counts[pick]):
+        which = rng.below(len(sorts))
+        if i == 0:
+            sh.params.append(a)
+            binders.append(Binder(a, Tree.Sort(sorts[which])))
+        else:
+            sh.params.append(b)
+            binders.append(Binder(b, Tree.Sort(sorts[which])))
+    levels = [0, 1, 1, 1, 2]
+    pick = rng.below(len(levels))
+    arity = Tree.Sort(levels[pick])
+    if rng.chance(30):
+        sh.indices = 1
+        if rng.chance(50):
+            arity = Tree.Pi(-1, Tree.Sort(0), arity)
+        else:
+            arity = Tree.Pi(-1, Tree.Sort(1), arity)
+    out = Decl(D_INDUCTIVE, t, binders, arity, Tree.Sort(0), [], 0, True)
+    counts = [0, 1, 1, 2, 2, 3]
+    pick = rng.below(len(counts))
+    for i in range(counts[pick]):
+        scope = sh.params.copy()
+        names: list[int] = []
+        domains: list[Tree] = []
+        counts = [0, 1, 1, 2, 3]
+        which = rng.below(len(counts))
+        for j in range(counts[which]):
+            if rng.chance(30):
+                x = numbered(ns, "X", j)
+                domain = Tree.Sort(0)
+                if rng.chance(70):
+                    if rng.chance(50):
+                        domain = Tree.Sort(1)
+                else:
+                    domain = small(rng, sh, scope, 2)
+                names.append(x)
+                domains.append(domain)
+                scope.append(x)
+            else:
+                domain = small(rng, sh, scope, 2)
+                names.append(-1)
+                domains.append(domain)
+        type = Tree.Sort(0)
+        if rng.chance(95):
+            type = own(rng, sh, scope)
+        else:
+            type = small(rng, sh, scope, 1)
+        for j in range(len(names) - 1, -1, -1):
+            type = Tree.Pi(names[j], domains[j], type)
+        name = numbered(ns, "T.c", i)
+        out.ctors.append(Ctor(name, [], type, 0, True))
+        counts = [0, 1, 1, 2, 2, 3]
+    return out
+
+class Case:
+    decl: Decl
+    file: int
+    before: int
+
+def add_pool(ns: Names, t: Tree, mut cp: Corpus):
+    diverges
+    for k in range(size(t)):
+        part = get_at(t, k)
+        shown: list[u8] = []
+        show(ns, part, 0, shown)
+        if len(shown) < 200:
+            cp.pool.append(part)
+
+def load(path: list[u8], file: int, mut ns: Names, mut cp: Corpus, mut cases: list[Case], mut shown: list[u8]) -> bool:
+    diverges
+    text: list[u8] = []
+    if not read_file(path, text):
+        return False
+    toks: list[Token] = []
+    tokens(text, toks)
+    p = Reader(text, toks, 0, False, [])
+    while p.kind(0) != T_END:
+        diverges
+        d = read_decl(p, ns)
+        if not d.ok:
+            return False
+        for c in d.ctors:
+            if not c.ok:
+                return False
+        cp.names.append(d.name)
+        for b in d.binders:
+            add_pool(ns, b.domain, cp)
+        add_pool(ns, d.type, cp)
+        if d.kind == D_INDUCTIVE:
+            cp.types.append(d.name)
+            for c in d.ctors:
+                cp.names.append(c.name)
+                for b in c.binders:
+                    add_pool(ns, b.domain, cp)
+                add_pool(ns, c.type, cp)
+        else:
+            add_pool(ns, d.value, cp)
+        before = len(shown)
+        show_decl(ns, d, shown)
+        shown.append("\n")
+        cases.append(Case(d, file, before))
+    return True
+
+SAYS_YES = 0
+SAYS_NO = 1
+GAVE_UP = 2
+BROKE = 3
+
+def ask(program: list[u8], path: list[u8], seconds: int, megabytes: int, second: bool, mut printed: list[u8]) -> int:
+    status = start([program.copy(), "check".copy(), path.copy()], printed, seconds, megabytes)
+    if status == 0 and proof_success(printed, second):
+        return SAYS_YES
+    if status == 1:
+        if second and ends_with(printed, ", 1 rejected\n"):
+            return SAYS_NO
+        if not second and starts_with(printed, "error: ") and ends_with(printed, "\n1 errors\n"):
+            return SAYS_NO
+    if status == -2 or status == 134:
+        return GAVE_UP
+    return BROKE
+
+def verdict(answer: int) -> str:
+    if answer == SAYS_YES:
+        return "accepts"
+    return "rejects"
+
+def usage() -> int:
+    print("usage: fuzz [--count N] [--seed S] [--kernel PATH] [--second PATH] [--sanitized] [--scratch FILE] FILE.proof...")
+    return 2
+
+def main() -> int:
+    diverges
+    argv = args()
+    count = 500
+    seed = 1
+    kernel = "build/kernel".copy()
+    second = "build/second".copy()
+    scratch = "build/fuzz.proof".copy()
+    megabytes = 2048
+    paths: list[list[u8]] = []
+    i = 0
+    while i < len(argv):
+        decreases len(argv) - i
+        option = argv[i].copy()
+        i += 1
+        if option == "--sanitized":
+            megabytes = 0
+        elif starts_with(option, "--"):
+            if i >= len(argv):
+                return usage()
+            if option == "--count":
+                count = number(argv[i])
+            elif option == "--seed":
+                seed = number(argv[i])
+            elif option == "--kernel":
+                kernel = argv[i].copy()
+            elif option == "--second":
+                second = argv[i].copy()
+            elif option == "--scratch":
+                scratch = argv[i].copy()
+            else:
+                return usage()
+            i += 1
+        else:
+            paths.append(option)
+    if len(paths) == 0 or count < 0 or seed < 0:
+        return usage()
+
+    rng = seeded(seed)
+    ns = Names([])
+    x = intern(ns, "x")
+    cp = Corpus([], [], [], x)
+    cases: list[Case] = []
+    shown: list[list[u8]] = []
+    for k in range(len(paths)):
+        text: list[u8] = []
+        if not load(paths[k], k, ns, cp, cases, text):
+            print("fuzz: can't read ", end="")
+            write(paths[k])
+            print()
+            return 2
+        shown.append(text)
+    if len(cases) == 0 or len(cp.pool) == 0:
+        print("fuzz: there are no declarations to change")
+        return 2
+
+    yes = 0
+    no = 0
+    unsure = 0
+    kernel_gave_up = 0
+    skipped = 0
+    failures = 0
+    whole: list[u8] = []
+    for round in range(count):
+        pick = rng.below(len(cases))
+        before = 0
+        mutant = cases[pick].decl.copy()
+        if rng.chance(15):
+            mutant = random_inductive(rng, ns)
+        else:
+            before = cases[pick].before
+            times = [1, 1, 1, 2, 3]
+            if mutant.kind == D_INDUCTIVE:
+                times = [1, 1, 2]
+            which = rng.below(len(times))
+            for k in range(times[which]):
+                if mutant.kind == D_INDUCTIVE:
+                    mutant = mutate_inductive(rng, ns, cp, mutant)
+                else:
+                    mutant = mutate_definition(rng, ns, cp, mutant)
+        text: list[u8] = []
+        show_decl(ns, mutant, text)
+        if len(text) > 20000:
+            skipped += 1
+        else:
+            toks: list[Token] = []
+            tokens(text, toks)
+            p = Reader(text.copy(), toks, 0, False, [])
+            again = read_decl(p, ns)
+            readable = again.ok
+            for c in again.ctors:
+                if not c.ok:
+                    readable = False
+            if readable and not same_decl(again, mutant):
+                failures += 1
+                print("FAIL  this reads back as a different declaration:")
+                write(text)
+                print("\n")
+            while len(whole) > 0:
+                decreases len(whole)
+                whole.pop()
+            for at in range(before):
+                whole.append(shown[cases[pick].file][at])
+            say(whole, text)
+            whole.append("\n")
+            if not write_file(scratch, whole):
+                print("fuzz: can't write ", end="")
+                write(scratch)
+                print()
+                return 2
+            printed: list[u8] = []
+            want = ask(second, scratch, 5, 2048, True, printed)
+            if want == SAYS_YES:
+                yes += 1
+            elif want == SAYS_NO:
+                no += 1
+            elif want == GAVE_UP:
+                unsure += 1
+            else:
+                failures += 1
+                print("FAIL  the second checker broke on:")
+                write(text)
+                print()
+                write(tail(printed, 300))
+                print()
+            got = ask(kernel, scratch, 10, megabytes, False, printed)
+            if got == GAVE_UP:
+                kernel_gave_up += 1
+                if want == SAYS_YES or want == SAYS_NO:
+                    print("note  the proof checker gave up on this, which the second checker ", end="")
+                    print(verdict(want), end=":\n")
+                    write(text)
+                    print("\n")
+            elif got == BROKE:
+                failures += 1
+                print("FAIL  the proof checker broke on:")
+                write(text)
+                print()
+                write(tail(printed, 300))
+                print()
+            elif (want == SAYS_YES or want == SAYS_NO) and got != want:
+                failures += 1
+                print("FAIL  the proof checker ", end="")
+                print(verdict(got), end="")
+                print(" this, and the second checker doesn't:")
+                write(text)
+                print("\n")
+    print(count, "changed proofs: the second checker accepts", yes, end=", ")
+    print("rejects", no, "and gave up on", unsure, end="; ")
+    print("the proof checker gave up on", kernel_gave_up, end="; ")
+    print(skipped, "were too long;", failures, "disagreements")
+    if failures > 0:
+        return 1
+    return 0

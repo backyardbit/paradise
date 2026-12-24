@@ -1,0 +1,51 @@
+MAX_LEVEL = 1000000
+
+enum Term:
+    Var(index: int)
+    Sort(level: int)
+    Const(id: int)
+    Rec(ind: int, level: int)
+    Pi(name: int, domain: Term, body: Term)
+    Lam(name: int, domain: Term, body: Term)
+    App(fn: Term, arg: Term)
+    Let(name: int, type: Term, value: Term, body: Term)
+
+def mentions(t: Term, index: int) -> bool:
+    diverges
+    match t:
+        case Var(i):
+            return i == index
+        case Sort(_):
+            return False
+        case Const(_):
+            return False
+        case Rec(_, _):
+            return False
+        case Pi(_, domain, body):
+            return mentions(domain, index) or mentions(body, index + 1)
+        case Lam(_, domain, body):
+            return mentions(domain, index) or mentions(body, index + 1)
+        case App(fn, arg):
+            return mentions(fn, index) or mentions(arg, index)
+        case Let(_, type, value, body):
+            return mentions(type, index) or mentions(value, index) or mentions(body, index + 1)
+
+def wrap(names: list[int], domains: list[Term], body: Term, function: bool) -> Term:
+    t = body
+    for i in range(len(names) - 1, -1, -1):
+        if function:
+            t = Term.Lam(names[i], domains[i], t)
+        else:
+            t = Term.Pi(names[i], domains[i], t)
+    return t
+
+def put(mut out: list[u8], s: list[u8]):
+    for ch in s:
+        out.append(ch)
+
+def put_int(mut out: list[u8], n: int):
+    requires n >= 0
+    diverges
+    if n >= 10:
+        put_int(out, n // 10)
+    out.append(u8(48 + n % 10))

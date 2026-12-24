@@ -1,0 +1,16 @@
+def Num : Type 1 := (A : Type) -> (A -> A) -> A -> A
+def zero : Num := fun (A : Type) (f : A -> A) (x : A) => x
+def succ (n : Num) : Num := fun (A : Type) (f : A -> A) (x : A) => f (n A f x)
+def add (m n : Num) : Num := fun (A : Type) (f : A -> A) (x : A) => m A f (n A f x)
+def mul (m n : Num) : Num := fun (A : Type) (f : A -> A) => m A (n A f)
+def power (m n : Num) : Num := fun (A : Type) => n (A -> A) (m A)
+def two : Num := succ (succ zero)
+def three : Num := succ two
+def five : Num := add two three
+def ten : Num := add five five
+
+def Eq_1 (A : Type 1) (a b : A) : Prop := (P : A -> Prop) -> P a -> P b
+theorem refl_1 (A : Type 1) (a : A) : Eq_1 A a a := fun (P : A -> Prop) (h : P a) => h
+
+theorem off_by_one : Eq_1 Num (power three ten) (succ (power three ten)) := refl_1 Num (power three ten)      #! to have type
+theorem far_apart : Eq_1 Num (power three ten) (power ten three) := refl_1 Num (power three ten)              #! to have type

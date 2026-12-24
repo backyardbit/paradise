@@ -1,4 +1,3 @@
-//! Recursive-descent parser.
 use crate::ast::*;
 use crate::diag::{err, Diag, Res};
 use crate::lexer::Tok;
@@ -88,6 +87,33 @@ impl Parser {
                 Ok(())
             }
             Tok::Kw("class") => self.class(prog),
+            Tok::Kw("enum") => {
+                self.next();
+                let (name, _) = self.name()?;
+                self.expect_op(":")?;
+                self.newline()?;
+                if !self.at(&Tok::Indent) { return err(self.span(), "expected an indented block") }
+                self.next();
+                let mut variants = vec![];
+                while !self.at(&Tok::Dedent) {
+                    let (v, _) = self.name()?;
+                    let mut fields = vec![];
+                    if self.op("(") {
+                        while !self.at_op(")") {
+                            let (f, _) = self.name()?;
+                            self.expect_op(":")?;
+                            fields.push((f, self.ty()?));
+                            if !self.op(",") { break }
+                        }
+                        self.expect_op(")")?;
+                    }
+                    self.newline()?;
+                    variants.push((v, fields));
+                }
+                self.next();
+                prog.enums.push(Enum { name, variants });
+                Ok(())
+            }
             Tok::Name(n) if n == "type" && matches!(self.peek2(), Tok::Name(_)) => {
                 self.next();
                 let (a, _) = self.name()?;
@@ -193,10 +219,9 @@ impl Parser {
         })
     }
 
-    /// An indented block. Leading contract clauses go to `clauses`, if the caller accepts them.
     fn block(&mut self, mut clauses: Option<&mut Clauses>) -> Res<Vec<Stmt>> {
         if !self.at(&Tok::Newline) {
-            return self.simple_line(); // `if x: return y`
+            return self.simple_line();
         }
         self.next();
         if !self.at(&Tok::Indent) { return err(self.span(), "expected an indented block") }
@@ -230,7 +255,6 @@ impl Parser {
     fn loop_block(&mut self) -> Res<(LoopSpec, Vec<Stmt>)> {
         let mut spec = LoopSpec::default();
         if !self.at(&Tok::Newline) { return Ok((spec, self.simple_line()?)) }
-        // Peel the clauses off the front, then parse the rest as an ordinary block.
         if self.peek2() != &Tok::Indent { self.next(); return err(self.span(), "expected an indented block") }
         self.next();
         self.next();
@@ -285,6 +309,32 @@ impl Parser {
                 StmtKind::While { cond, spec, body }
             }
             Tok::Kw("for") => self.for_stmt()?,
+            Tok::Kw("match") => {
+                self.next();
+                let e = self.expr()?;
+                self.expect_op(":")?;
+                self.newline()?;
+                if !self.at(&Tok::Indent) { return err(self.span(), "expected an indented block") }
+                self.next();
+                let mut cases = vec![];
+                while !self.at(&Tok::Dedent) {
+                    self.expect_kw("case")?;
+                    let (v, _) = self.name()?;
+                    let mut names = vec![];
+                    if self.op("(") {
+                        while !self.at_op(")") {
+                            names.push(self.name()?.0);
+                            if !self.op(",") { break }
+                        }
+                        self.expect_op(")")?;
+                    }
+                    self.expect_op(":")?;
+                    let b = self.block(None)?;
+                    cases.push((if v == "_" { None } else { Some((v, names)) }, b));
+                }
+                self.next();
+                StmtKind::Match(e, cases)
+            }
             _ => { out.extend(self.simple_line()?); return Ok(()) }
         };
         out.push(Stmt { kind, span: s });
@@ -386,11 +436,10 @@ impl Parser {
         Ok(v)
     }
 
-    // Loosest to tightest: implies, if-else, or, and, not, comparison, |, ^, &, shift, +, *, unary, **.
     pub fn expr(&mut self) -> Res<Expr> {
         let a = self.cond()?;
         if self.kw("implies") {
-            let b = self.expr()?; // right associative
+            let b = self.expr()?;
             return Ok(logic(LogicOp::Implies, a, b));
         }
         Ok(a)
@@ -517,7 +566,6 @@ impl Parser {
                     let mut i = lo.unwrap();
                     if let ExprKind::Int(k) = i.kind {
                         if k < 0 {
-                            // xs[-1] means xs[len(xs) - 1]
                             let sp = i.span;
                             let len = Expr::new(ExprKind::Builtin(Builtin::Len, vec![e.clone()]), sp);
                             let kx = Expr::new(ExprKind::Int(-k), sp);
@@ -536,7 +584,6 @@ impl Parser {
         }
     }
 
-    /// Arguments after `(`, plus an optional `end="..."`.
     fn args(&mut self) -> Res<(Vec<Expr>, Option<Vec<u8>>)> {
         let mut v = vec![];
         let mut end = None;
@@ -594,7 +641,6 @@ impl Parser {
         Ok(Expr::new(kind, join(s, self.prev())))
     }
 
-    /// `all(body for v in dom if cond for ..)`, after the body.
     fn quant(&mut self, all: bool, body: Expr, start: Span) -> Res<Expr> {
         self.expect_kw("for").map_err(|d| Diag::new(d.span, "expected `for`, as in `all(xs[i] > 0 for i in range(n))`"))?;
         let (var, _) = self.name()?;

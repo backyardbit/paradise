@@ -1,0 +1,192 @@
+class Kernel:
+    decls: list[Decl]
+    names: list[list[u8]]
+    failed: bool
+    why: list[u8]
+
+    def fail(mut self, msg: list[u8]):
+        if not self.failed:
+            self.failed = True
+            self.why = msg.copy()
+
+def intern(mut k: Kernel, s: list[u8]) -> int:
+    for i in range(len(k.names)):
+        if k.names[i] == s:
+            return i
+    k.names.append(s.copy())
+    return len(k.names) - 1
+
+class Ctx:
+    env: Env
+    scope: Scope
+    size: int
+
+def bind(c: Ctx, name: int, type: Value) -> Ctx:
+    return Ctx(Env.Bind(fresh(c.size, name, type), c.env), Scope.Bind(name, type, c.scope), c.size + 1)
+
+def define(c: Ctx, name: int, value: Value, type: Value) -> Ctx:
+    return Ctx(Env.Bind(value, c.env), Scope.Bind(name, type, c.scope), c.size + 1)
+
+def complain(mut k: Kernel, c: Ctx, a: list[u8], t: Term, b: list[u8], x: Value, d: list[u8], y: Value, e: list[u8]):
+    diverges
+    if k.failed:
+        return
+    m: list[u8] = []
+    put(m, a)
+    put_term(m, k.names, k.decls, c.scope, t, 0)
+    put(m, b)
+    put_term(m, k.names, k.decls, c.scope, quote(k.decls, c.size, x), 0)
+    put(m, d)
+    if len(e) > 0:
+        put_term(m, k.names, k.decls, c.scope, quote(k.decls, c.size, y), 0)
+        put(m, e)
+    k.fail(m)
+
+def infer(mut k: Kernel, c: Ctx, t: Term) -> Value:
+    diverges
+    match t:
+        case Var(index):
+            if not 0 <= index < c.size:
+                k.fail("a variable is out of scope")
+                return Value.Bad
+            return scope_type(c.scope, index)
+        case Sort(level):
+            if not 0 <= level <= MAX_LEVEL:
+                k.fail("this universe level is too large")
+                return Value.Bad
+            return Value.Sort(level + 1)
+        case Const(id):
+            if not 0 <= id < len(k.decls):
+                k.fail("a name refers to nothing")
+                return Value.Bad
+            return k.decls[id].type_value
+        case Rec(ind, level):
+            if not 0 <= ind < len(k.decls) or k.decls[ind].kind != D_IND or k.decls[ind].ctors < 0:
+                k.fail("a type's recursor can't be used before the type has been declared")
+                return Value.Bad
+            if not 0 <= level <= MAX_LEVEL:
+                k.fail("this universe level is too large")
+                return Value.Bad
+            if k.decls[ind].level == 0 and level != 0 and k.decls[ind].ctors > 0:
+                m: list[u8] = []
+                put(m, "`")
+                put_name(m, k.names, k.decls[ind].name)
+                put(m, "` is a proposition, so `")
+                put_name(m, k.names, k.decls[ind].name)
+                put(m, ".rec` can only compute into `Prop`, not `")
+                put_sort(m, level)
+                put(m, "`")
+                k.fail(m)
+                return Value.Bad
+            return eval(k.decls, Env.Empty, rec_type(k.decls, ind, level))
+        case Pi(name, domain, body):
+            from_level = infer_sort(k, c, domain)
+            if k.failed:
+                return Value.Bad
+            to_level = infer_sort(k, bind(c, name, eval(k.decls, c.env, domain)), body)
+            if k.failed:
+                return Value.Bad
+            if to_level == 0:
+                return Value.Sort(0)
+            return Value.Sort(max(from_level, to_level))
+        case Lam(name, domain, body):
+            infer_sort(k, c, domain)
+            if k.failed:
+                return Value.Bad
+            inner = bind(c, name, eval(k.decls, c.env, domain))
+            result = infer(k, inner, body)
+            if k.failed:
+                return Value.Bad
+            return Value.Pi(name, c.env, domain, quote(k.decls, inner.size, result))
+        case App(fn, arg):
+            ft = infer(k, c, fn)
+            if k.failed:
+                return Value.Bad
+            match ft:
+                case Pi(_, env, domain, body):
+                    check_term(k, c, arg, eval(k.decls, env, domain))
+                    if k.failed:
+                        return Value.Bad
+                    return eval(k.decls, Env.Bind(eval(k.decls, c.env, arg), env), body)
+                case _:
+                    complain(k, c, "`", fn, "` has type `", ft, "`, which isn't a function type, so it can't be applied", ft, "")
+                    return Value.Bad
+        case Let(name, type, value, body):
+            inner = let_ctx(k, c, name, type, value)
+            if k.failed:
+                return Value.Bad
+            return infer(k, inner, body)
+
+def infer_sort(mut k: Kernel, c: Ctx, t: Term) -> int:
+    diverges
+    ty = infer(k, c, t)
+    if k.failed:
+        return 0
+    match ty:
+        case Sort(level):
+            return level
+        case _:
+            complain(k, c, "expected a type, but `", t, "` has type `", ty, "`", ty, "")
+            return 0
+
+def let_ctx(mut k: Kernel, c: Ctx, name: int, type: Term, value: Term) -> Ctx:
+    diverges
+    infer_sort(k, c, type)
+    if k.failed:
+        return c
+    tv = eval(k.decls, c.env, type)
+    check_term(k, c, value, tv)
+    if k.failed:
+        return c
+    return define(c, name, eval(k.decls, c.env, value), tv)
+
+def check_term(mut k: Kernel, c: Ctx, t: Term, want: Value):
+    diverges
+    match t:
+        case Lam(name, domain, body):
+            match want:
+                case Pi(_, env, want_domain, want_body):
+                    infer_sort(k, c, domain)
+                    if k.failed:
+                        return
+                    d = eval(k.decls, c.env, domain)
+                    wd = eval(k.decls, env, want_domain)
+                    if not conv(k.decls, c.size, d, wd):
+                        complain(k, c, "`", t, "` takes a `", d, "`, but a function that takes a `", wd, "` is expected")
+                        return
+                    inner = bind(c, name, d)
+                    check_term(k, inner, body, eval(k.decls, Env.Bind(lookup(inner.env, 0), env), want_body))
+                    return
+                case _:
+                    pass
+        case Let(name, type, value, body):
+            inner = let_ctx(k, c, name, type, value)
+            if k.failed:
+                return
+            check_term(k, inner, body, want)
+            return
+        case _:
+            pass
+    got = infer(k, c, t)
+    if k.failed:
+        return
+    if not conv(k.decls, c.size, got, want):
+        complain(k, c, "expected `", t, "` to have type `", want, "`, but its type is `", got, "`")
+
+def add_definition(mut k: Kernel, name: int, type: Term, value: Term, theorem: bool):
+    diverges
+    top = Ctx(Env.Empty, Scope.Empty, 0)
+    level = infer_sort(k, top, type)
+    if k.failed:
+        return
+    tv = eval(k.decls, Env.Empty, type)
+    if theorem and level != 0:
+        complain(k, top, "a theorem must state a proposition, but `", type, "` is in `", Value.Sort(level), "`", tv, "")
+        return
+    check_term(k, top, value, tv)
+    if k.failed:
+        return
+    v = Value.Rigid(Head.Const(len(k.decls)), [])
+    if level != 0:
+        v = eval(k.decls, Env.Empty, value)
+    k.decls.append(Decl(name, D_DEF, type, tv, v, level == 0, 0, 0, 0, 0, 0, 0, Term.Sort(0), Term.Sort(0)))

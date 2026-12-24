@@ -1,0 +1,156 @@
+class Bug:
+    file: list[u8]
+    old: list[u8]
+    new: list[u8]
+
+def bug(mut out: list[Bug], file: list[u8], old: list[u8], new: list[u8]):
+    out.append(Bug(file.copy(), old.copy(), new.copy()))
+
+def bugs(mut out: list[Bug]):
+    bug(out, "check", "            return Value.Sort(max(from_level, to_level))", "            return Value.Sort(to_level)")
+    bug(out, "check", "            if to_level == 0:\n                return Value.Sort(0)\n", "")
+    bug(out, "check", "            return Value.Sort(level + 1)", "            return Value.Sort(level)")
+    bug(out, "check", "    if theorem and level != 0:", "    if False:")
+    bug(out, "check", "                    check_term(k, c, arg, eval(k.decls, env, domain))\n", "                    infer(k, c, arg)\n")
+    bug(out, "check", "                    if not conv(k.decls, c.size, d, wd):", "                    if False:")
+    bug(out, "check", "    return define(c, name, eval(k.decls, c.env, value), tv)", "    return bind(c, name, tv)")
+    bug(out, "check", "    if not conv(k.decls, c.size, got, want):\n        complain", "    if not conv(k.decls, 0, got, want):\n        complain")
+    bug(out, "eval", "                case Var(other, _, _):\n                    return level == other", "                case Var(other, _, _):\n                    return True")
+    bug(out, "eval", "                    if not conv(ds, size, d, eval(ds, env2, domain2)):\n                        return False\n                    x = fresh(size, name, d)\n                    return conv(ds, size + 1, eval(ds, Env.Bind(x, env), body), eval(ds, Env.Bind(x, env2), body2))", "                    x = fresh(size, name, d)\n                    return conv(ds, size + 1, eval(ds, Env.Bind(x, env), body), eval(ds, Env.Bind(x, env2), body2))")
+    bug(out, "eval", "            return conv(ds, size + 1, apply(ds, a, x), apply(ds, b, x))", "            return conv(ds, size, apply(ds, a, x), apply(ds, b, x))")
+    bug(out, "eval", "                    x = fresh(size, name, d)\n                    return conv(ds, size + 1, eval(ds, Env.Bind(x, env), body), eval(ds, Env.Bind(x, env2), body2))", "                    x = fresh(size, name, d)\n                    return conv(ds, size, eval(ds, Env.Bind(x, env), body), eval(ds, Env.Bind(x, env2), body2))")
+    bug(out, "eval", "        case Let(_, _, value, body):\n            return eval(ds, Env.Bind(eval(ds, env, value), env), body)", "        case Let(_, _, value, body):\n            return eval(ds, Env.Bind(eval(ds, env, value), Env.Empty), body)")
+    bug(out, "eval", "                case Sort(level):\n                    return level == 0\n", "                case Sort(level):\n                    return level <= 1\n")
+    bug(out, "eval", "            x = fresh(size, name, eval(ds, env, domain))\n            return is_proof(ds, size + 1, eval(ds, Env.Bind(x, env), body))", "            return True")
+    bug(out, "eval", "            x = fresh(size, name, eval(ds, env, domain))\n            return is_prop(ds, size + 1, eval(ds, Env.Bind(x, env), body))", "            return is_prop(ds, size, eval(ds, env, domain))")
+    bug(out, "syntax", "            return Term.Var(len(p.scope) - 1 - i)", "            return Term.Var(i)")
+    bug(out, "syntax", "        p.scope.append(-1)\n", "")
+    bug(out, "inductive", "            if occurs(domain, ind, ind):\n                return SHAPE_NEGATIVE\n            return positive(body", "            return positive(body")
+    bug(out, "inductive", "            if why == SHAPE_OTHER:\n                return SHAPE_NEGATIVE\n            return why", "            return SHAPE_OK")
+    bug(out, "inductive", "                if occurs(domain, ind, ind):\n                    why = positive(", "                if False:\n                    why = positive(")
+    bug(out, "inductive", "            return positive(body, ind, params, indices, size + 1)", "            return positive(body, ind, params, indices, size)")
+    bug(out, "inductive", "        if occurs(args[i], ind, ind):\n            return SHAPE_INDEX", "        if False:\n            return SHAPE_INDEX")
+    bug(out, "inductive", "                if index != size - 1 - i:\n                    return SHAPE_PARAMS", "                if False:\n                    return SHAPE_PARAMS")
+    bug(out, "inductive", "            case _:\n                return SHAPE_PARAMS", "            case _:\n                pass")
+    bug(out, "inductive", "            if id != ind or len(args) != params + indices:", "            if len(args) != params + indices:")
+    bug(out, "inductive", "            if id != ind or len(args) != params + indices:", "            if id != ind:")
+    bug(out, "inductive", "    if shape != SHAPE_OK:\n        shape_error(k, ind, shape)\n        return\n", "")
+    bug(out, "inductive", "    if occurs(type, ind + 1, len(k.decls)):", "    if False:")
+    bug(out, "inductive", "    if level < 0:\n        k.fail(\"an inductive type must be declared", "    if False:\n        k.fail(\"an inductive type must be declared")
+    bug(out, "inductive", "                if d.level != 0 and level > d.level:", "                if False:")
+    bug(out, "inductive", "                if d.level != 0 and level > d.level:", "                if d.level != 0 and level > d.level + 1:")
+    bug(out, "inductive", "                if d.level != 0 and level > d.level:", "                if d.level > 1 and level > d.level:")
+    bug(out, "check", "            if k.decls[ind].level == 0 and level != 0 and k.decls[ind].ctors > 0:", "            if False:")
+    bug(out, "check", "            if k.decls[ind].level == 0 and level != 0 and k.decls[ind].ctors > 0:", "            if k.decls[ind].level == 0 and level != 0 and k.decls[ind].ctors > 1:")
+    bug(out, "check", "            if k.decls[ind].level == 0 and level != 0 and k.decls[ind].ctors > 0:", "            if k.decls[ind].level == 0 and level > 1 and k.decls[ind].ctors > 0:")
+    bug(out, "check", "            if not 0 <= ind < len(k.decls) or k.decls[ind].kind != D_IND or k.decls[ind].ctors < 0:", "            if not 0 <= ind < len(k.decls) or k.decls[ind].kind != D_IND:")
+    bug(out, "eval", "            if l == -1:\n                return Term.Sort(level)", "            if l == -1:\n                return Term.Sort(0)")
+    bug(out, "eval", "                            env = Env.Bind(args[cases + which], env)", "                            env = Env.Bind(args[cases], env)")
+    bug(out, "eval", "                    which = id - ind - 1\n", "                    which = 0\n")
+    bug(out, "inductive", "        rule = Term.App(rule, Term.Var(fields - 1 - j))", "        rule = Term.App(rule, Term.Var(j))")
+    bug(out, "inductive", "            rule = Term.App(rule, under(ds, size, types[j], xs[j], to, counts[j], d.params, True))", "            rule = Term.App(rule, Term.Var(fields - 1 - j))")
+    bug(out, "eval", "case Rec(_, level):\n                    return level == 0", "case Rec(_, level):\n                    return True")
+    bug(out, "eval", "case Rec(_, level):\n                    return level == 0", "case Rec(_, level):\n                    return False")
+    bug(out, "inductive", "Value.Rigid(Head.Const(id), []), d.level == 0, ind, d.params, 0, 0, 0, fields, rule, Term.Sort(0)))", "Value.Rigid(Head.Const(id), []), True, ind, d.params, 0, 0, 0, fields, rule, Term.Sort(0)))")
+    bug(out, "inductive", "Value.Rigid(Head.Const(id), []), d.level == 0, ind, d.params, 0, 0, 0, fields, rule, Term.Sort(0)))", "Value.Rigid(Head.Const(id), []), False, ind, d.params, 0, 0, 0, fields, rule, Term.Sort(0)))")
+
+def replaced(s: list[u8], old: list[u8], new: list[u8]) -> list[u8]:
+    at = find_part(s, old, 0)
+    out = s[0:max(at, 0)]
+    say(out, new)
+    say(out, s[max(at, 0) + len(old):len(s)])
+    return out
+
+def first_wrong(kernel: list[u8], accept: list[list[u8]], reject: list[list[u8]]) -> list[u8]:
+    diverges
+    for f in accept:
+        printed: list[u8] = []
+        if not accepts(kernel, f, 120, printed):
+            return f.copy()
+    for f in reject:
+        problems: list[u8] = []
+        check_rejections(kernel, f, 120, problems)
+        if len(problems) > 0:
+            wrong = f.copy()
+            say(wrong, ", where\n")
+            lines: list[list[u8]] = []
+            split_lines(problems, lines)
+            say(wrong, lines[0])
+            return wrong
+    return []
+
+def main() -> int:
+    diverges
+    all: list[Bug] = []
+    bugs(all)
+    chosen: list[int] = []
+    for a in args():
+        n = number(a)
+        if n < 0 or n >= len(all):
+            print("usage: mutants [NUMBER...], with numbers below", len(all))
+            return 2
+        chosen.append(n)
+    if len(chosen) == 0:
+        for i in range(len(all)):
+            chosen.append(i)
+    accept: list[list[u8]] = []
+    reject: list[list[u8]] = []
+    if not files_in("tests", "accept_", ".proof", accept):
+        return 1
+    if not files_in("tests", "reject_", ".proof", reject):
+        return 1
+    fuzz = words("build/fuzz --count 1000 --kernel build/mutant --scratch build/mutant.proof")
+    for f in accept:
+        if f != "tests/accept_deep.proof":
+            fuzz.append(f.copy())
+    missed = 0
+    for i in chosen:
+        print("bug", i, "in ", end="")
+        write(all[i].file)
+        print(".para (", end="")
+        write(brief(all[i].new, 50))
+        print("): ", end="")
+        path = "kernel/".copy()
+        say(path, all[i].file)
+        say(path, ".para")
+        text: list[u8] = []
+        found = read_file(path, text)
+        if not found or count_parts(text, all[i].old) != 1:
+            print("STALE  its text isn't in the file exactly once")
+            missed += 1
+        else:
+            changed = "build/mutant_".copy()
+            say(changed, all[i].file)
+            say(changed, ".para")
+            files: list[list[u8]] = []
+            for part in kernel_parts():
+                if part == all[i].file:
+                    files.append(changed.copy())
+                else:
+                    in_dir("kernel", part, files)
+            built = write_file(changed, replaced(text, all[i].old, all[i].new))
+            if built:
+                built = build_program(files, "-O1", "build/mutant.c", "build/mutant")
+            if not built:
+                print("STALE  it doesn't build")
+                missed += 1
+            else:
+                wrong = first_wrong("build/mutant", accept, reject)
+                printed: list[u8] = []
+                status = start(fuzz, printed, 0, 0)
+                if len(wrong) > 0:
+                    print("ok  caught by ", end="")
+                    write(wrong)
+                    if status != 0:
+                        print("\n  and by the fuzzer", end="")
+                    print()
+                else:
+                    missed += 1
+                    if status != 0:
+                        print("MISS  caught by the fuzzer only")
+                    else:
+                        print("MISS  nothing notices")
+    print(missed, "of", len(chosen), "planted bugs get past the test files")
+    if missed > 0:
+        return 1
+    return 0

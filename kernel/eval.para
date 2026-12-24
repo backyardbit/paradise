@@ -1,0 +1,309 @@
+enum Value:
+    Bad
+    Sort(level: int)
+    Pi(name: int, env: Env, domain: Term, body: Term)
+    Lam(name: int, env: Env, domain: Term, body: Term)
+    Rigid(head: Head, args: list[Value])
+
+enum Head:
+    Var(level: int, name: int, type: Value)
+    Const(id: int)
+    Rec(ind: int, level: int)
+
+enum Env:
+    Empty
+    Bind(value: Value, rest: Env)
+
+D_DEF = 0
+D_IND = 1
+D_CTOR = 2
+
+class Decl:
+    name: int
+    kind: int
+    type: Term
+    type_value: Value
+    value: Value
+    proof: bool
+    ind: int
+    params: int
+    indices: int
+    level: int
+    ctors: int
+    fields: int
+    rule: Term
+    rec: Term
+
+def lookup(env: Env, index: int) -> Value:
+    e = env
+    for i in range(index):
+        match e:
+            case Empty:
+                return Value.Bad
+            case Bind(_, rest):
+                e = rest
+    match e:
+        case Empty:
+            return Value.Bad
+        case Bind(value, _):
+            return value
+
+def fresh(level: int, name: int, type: Value) -> Value:
+    return Value.Rigid(Head.Var(level, name, type), [])
+
+def eval(ds: list[Decl], env: Env, t: Term) -> Value:
+    diverges
+    match t:
+        case Var(index):
+            return lookup(env, index)
+        case Sort(level):
+            return Value.Sort(level)
+        case Const(id):
+            if 0 <= id < len(ds):
+                return ds[id].value
+            return Value.Bad
+        case Rec(ind, level):
+            return Value.Rigid(Head.Rec(ind, level), [])
+        case Pi(name, domain, body):
+            return Value.Pi(name, env, domain, body)
+        case Lam(name, domain, body):
+            return Value.Lam(name, env, domain, body)
+        case App(fn, arg):
+            return apply(ds, eval(ds, env, fn), eval(ds, env, arg))
+        case Let(_, _, value, body):
+            return eval(ds, Env.Bind(eval(ds, env, value), env), body)
+
+def apply(ds: list[Decl], f: Value, a: Value) -> Value:
+    diverges
+    match f:
+        case Lam(_, env, _, body):
+            return eval(ds, Env.Bind(a, env), body)
+        case Rigid(head, args):
+            more = args.copy()
+            more.append(a)
+            match head:
+                case Rec(ind, level):
+                    return reduce(ds, ind, level, more)
+                case _:
+                    return Value.Rigid(head, more)
+        case _:
+            return Value.Bad
+
+def reduce(ds: list[Decl], ind: int, level: int, args: list[Value]) -> Value:
+    diverges
+    if not 0 <= ind < len(ds):
+        return Value.Bad
+    d = ds[ind]
+    if d.kind != D_IND or d.ctors < 0:
+        return Value.Bad
+    cases = d.params + 1
+    major = cases + d.ctors + d.indices
+    if len(args) != major + 1:
+        return Value.Rigid(Head.Rec(ind, level), args.copy())
+    match args[major]:
+        case Rigid(head, fields):
+            match head:
+                case Const(id):
+                    which = id - ind - 1
+                    if 0 <= which < d.ctors and id < len(ds):
+                        c = ds[id]
+                        if c.kind == D_CTOR and c.ind == ind and len(fields) == d.params + c.fields:
+                            env = Env.Empty
+                            for i in range(d.params):
+                                env = Env.Bind(args[i], env)
+                            env = Env.Bind(Value.Rigid(Head.Rec(ind, level), args[:cases + d.ctors]), env)
+                            env = Env.Bind(args[cases + which], env)
+                            for i in range(d.params, len(fields)):
+                                env = Env.Bind(fields[i], env)
+                            return eval(ds, env, c.rule)
+                case _:
+                    pass
+        case _:
+            pass
+    return Value.Rigid(Head.Rec(ind, level), args.copy())
+
+def with_level(t: Term, level: int) -> Term:
+    diverges
+    match t:
+        case Sort(l):
+            if l == -1:
+                return Term.Sort(level)
+            return t
+        case Pi(name, domain, body):
+            return Term.Pi(name, with_level(domain, level), with_level(body, level))
+        case Lam(name, domain, body):
+            return Term.Lam(name, with_level(domain, level), with_level(body, level))
+        case App(fn, arg):
+            return Term.App(with_level(fn, level), with_level(arg, level))
+        case Let(name, type, value, body):
+            return Term.Let(name, with_level(type, level), with_level(value, level), with_level(body, level))
+        case _:
+            return t
+
+def rec_type(ds: list[Decl], ind: int, level: int) -> Term:
+    diverges
+    if not 0 <= ind < len(ds) or ds[ind].kind != D_IND or ds[ind].ctors < 0:
+        return Term.Const(-1)
+    return with_level(ds[ind].rec, level)
+
+def head_type(ds: list[Decl], head: Head) -> Value:
+    diverges
+    match head:
+        case Var(_, _, type):
+            return type
+        case Const(id):
+            if 0 <= id < len(ds):
+                return ds[id].type_value
+            return Value.Bad
+        case Rec(ind, level):
+            return eval(ds, Env.Empty, rec_type(ds, ind, level))
+
+def rigid_type(ds: list[Decl], head: Head, args: list[Value]) -> Value:
+    diverges
+    t = head_type(ds, head)
+    for a in args:
+        match t:
+            case Pi(_, env, _, body):
+                t = eval(ds, Env.Bind(a, env), body)
+            case _:
+                return Value.Bad
+    return t
+
+def is_prop(ds: list[Decl], size: int, t: Value) -> bool:
+    diverges
+    match t:
+        case Pi(name, env, domain, body):
+            x = fresh(size, name, eval(ds, env, domain))
+            return is_prop(ds, size + 1, eval(ds, Env.Bind(x, env), body))
+        case Rigid(head, args):
+            match rigid_type(ds, head, args):
+                case Sort(level):
+                    return level == 0
+                case _:
+                    return False
+        case _:
+            return False
+
+def is_proof(ds: list[Decl], size: int, v: Value) -> bool:
+    diverges
+    match v:
+        case Lam(name, env, domain, body):
+            x = fresh(size, name, eval(ds, env, domain))
+            return is_proof(ds, size + 1, eval(ds, Env.Bind(x, env), body))
+        case Rigid(head, _):
+            match head:
+                case Var(_, _, type):
+                    return is_prop(ds, size, type)
+                case Const(id):
+                    return 0 <= id < len(ds) and ds[id].proof
+                case Rec(_, level):
+                    return level == 0
+        case _:
+            return False
+
+def same_head(a: Head, b: Head) -> bool:
+    match a:
+        case Var(level, _, _):
+            match b:
+                case Var(other, _, _):
+                    return level == other
+                case _:
+                    return False
+        case Const(id):
+            match b:
+                case Const(other):
+                    return id == other
+                case _:
+                    return False
+        case Rec(ind, level):
+            match b:
+                case Rec(ind2, level2):
+                    return ind == ind2 and level == level2
+                case _:
+                    return False
+
+def conv(ds: list[Decl], size: int, a: Value, b: Value) -> bool:
+    diverges
+    if same(ds, size, a, b):
+        return True
+    return is_proof(ds, size, a) and is_proof(ds, size, b)
+
+def same(ds: list[Decl], size: int, a: Value, b: Value) -> bool:
+    diverges
+    match a:
+        case Lam(name, env, domain, body):
+            d = eval(ds, env, domain)
+            match b:
+                case Lam(_, env2, domain2, _):
+                    if not conv(ds, size, d, eval(ds, env2, domain2)):
+                        return False
+                case _:
+                    pass
+            x = fresh(size, name, d)
+            return conv(ds, size + 1, eval(ds, Env.Bind(x, env), body), apply(ds, b, x))
+        case _:
+            pass
+    match b:
+        case Lam(name, env, domain, _):
+            x = fresh(size, name, eval(ds, env, domain))
+            return conv(ds, size + 1, apply(ds, a, x), apply(ds, b, x))
+        case _:
+            pass
+    match a:
+        case Sort(level):
+            match b:
+                case Sort(other):
+                    return level == other
+                case _:
+                    return False
+        case Pi(name, env, domain, body):
+            match b:
+                case Pi(_, env2, domain2, body2):
+                    d = eval(ds, env, domain)
+                    if not conv(ds, size, d, eval(ds, env2, domain2)):
+                        return False
+                    x = fresh(size, name, d)
+                    return conv(ds, size + 1, eval(ds, Env.Bind(x, env), body), eval(ds, Env.Bind(x, env2), body2))
+                case _:
+                    return False
+        case Rigid(head, args):
+            match b:
+                case Rigid(head2, args2):
+                    if not same_head(head, head2) or len(args) != len(args2):
+                        return False
+                    for i in range(len(args)):
+                        if not conv(ds, size, args[i], args2[i]):
+                            return False
+                    return True
+                case _:
+                    return False
+        case _:
+            return False
+
+def quote(ds: list[Decl], size: int, v: Value) -> Term:
+    diverges
+    match v:
+        case Bad:
+            return Term.Const(-1)
+        case Sort(level):
+            return Term.Sort(level)
+        case Pi(name, env, domain, body):
+            d = eval(ds, env, domain)
+            x = fresh(size, name, d)
+            return Term.Pi(name, quote(ds, size, d), quote(ds, size + 1, eval(ds, Env.Bind(x, env), body)))
+        case Lam(name, env, domain, body):
+            d = eval(ds, env, domain)
+            x = fresh(size, name, d)
+            return Term.Lam(name, quote(ds, size, d), quote(ds, size + 1, eval(ds, Env.Bind(x, env), body)))
+        case Rigid(head, args):
+            t = Term.Const(-1)
+            match head:
+                case Var(level, _, _):
+                    t = Term.Var(size - 1 - level)
+                case Const(id):
+                    t = Term.Const(id)
+                case Rec(ind, level):
+                    t = Term.Rec(ind, level)
+            for a in args:
+                t = Term.App(t, quote(ds, size, a))
+            return t

@@ -1,5 +1,3 @@
-//! Bootstrap compiler: FILE.para... to C on stdout. It checks no contracts, so it must only ever
-//! build the Paradise-written compiler. It goes away once that compiler can build itself.
 #![allow(dead_code)]
 mod ast;
 mod cgen;
@@ -13,7 +11,6 @@ fn main() {
         eprintln!("usage: stage0 FILE.para... > out.c");
         std::process::exit(2);
     }
-    // All files form one program. Joining them keeps this simple, at the cost of line numbers.
     let mut src = String::new();
     for p in &paths {
         src += &std::fs::read_to_string(p).unwrap_or_else(|e| {
@@ -23,7 +20,6 @@ fn main() {
         src += "\n";
     }
     if std::env::var_os("STAGE0_TOKENS").is_some() {
-        // For comparing against the Paradise lexer.
         for (t, s) in lexer::lex(&src).unwrap_or_default() {
             use lexer::Tok::*;
             let k = match t { Eof => 0, Newline => 1, Indent => 2, Dedent => 3, Name(_) | Kw(_) => 4, Int(_) => 5, Str(_) => 6, Op(_) => 7 };

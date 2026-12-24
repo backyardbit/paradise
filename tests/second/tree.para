@@ -1,0 +1,357 @@
+T_END = 0
+T_NAME = 1
+T_NUMBER = 2
+T_SYMBOL = 3
+T_BAD = 4
+
+MAX_LEVEL = 1000000
+
+class Token:
+    kind: int
+    pos: int
+    end: int
+
+class Names:
+    all: list[list[u8]]
+
+def intern(mut ns: Names, s: list[u8]) -> int:
+    for i in range(len(ns.all)):
+        if ns.all[i] == s:
+            return i
+    ns.all.append(s.copy())
+    return len(ns.all) - 1
+
+enum Tree:
+    Name(name: int)
+    Sort(level: int)
+    Rec(full: int, type: int, level: int)
+    App(fn: Tree, arg: Tree)
+    Fun(name: int, domain: Tree, body: Tree)
+    Pi(name: int, domain: Tree, body: Tree)
+    Let(name: int, type: Tree, value: Tree, body: Tree)
+
+class Binder:
+    name: int
+    domain: Tree
+
+class Ctor:
+    name: int
+    binders: list[Binder]
+    type: Tree
+    pos: int
+    ok: bool
+
+D_DEF = 0
+D_THEOREM = 1
+D_INDUCTIVE = 2
+
+class Decl:
+    kind: int
+    name: int
+    binders: list[Binder]
+    type: Tree
+    value: Tree
+    ctors: list[Ctor]
+    pos: int
+    ok: bool
+
+def letter(ch: u8) -> bool:
+    return "a" <= ch <= "z" or "A" <= ch <= "Z" or ch == "_"
+
+def digit(ch: u8) -> bool:
+    return "0" <= ch <= "9"
+
+def has_at(text: list[u8], pos: int, s: str) -> bool:
+    if pos < 0 or pos + len(s) > len(text):
+        return False
+    for i in range(len(s)):
+        if text[pos + i] != s[i]:
+            return False
+    return True
+
+def tokens(text: list[u8], mut out: list[Token]):
+    i = 0
+    while i < len(text):
+        decreases len(text) - i
+        ch = text[i]
+        start = i
+        if ch == " " or ch == "\n" or ch == "\r" or ch == "\t":
+            i += 1
+        elif ch == "#":
+            while i < len(text) and text[i] != "\n":
+                decreases len(text) - i
+                i += 1
+        elif letter(ch):
+            while i < len(text) and (letter(text[i]) or digit(text[i]) or text[i] == "." or text[i] == "'"):
+                decreases len(text) - i
+                i += 1
+            out.append(Token(T_NAME, start, i))
+        elif digit(ch):
+            while i < len(text) and digit(text[i]):
+                decreases len(text) - i
+                i += 1
+            out.append(Token(T_NUMBER, start, i))
+        elif has_at(text, i, ":=") or has_at(text, i, "->") or has_at(text, i, "=>"):
+            i += 2
+            out.append(Token(T_SYMBOL, start, i))
+        elif ch == "(" or ch == ")" or ch == ":" or ch == "[" or ch == "]" or ch == "|":
+            i += 1
+            out.append(Token(T_SYMBOL, start, i))
+        else:
+            i += 1
+            out.append(Token(T_BAD, start, i))
+    out.append(Token(T_END, len(text), len(text)))
+
+def for_recursor(s: list[u8]) -> bool:
+    return len(s) > 4 and has_at(s, len(s) - 4, ".rec")
+
+class Reader:
+    text: list[u8]
+    toks: list[Token]
+    at: int
+    failed: bool
+    why: list[u8]
+    invariant 0 <= self.at < len(self.toks)
+
+    def kind(self, ahead: int) -> int:
+        return self.toks[min(self.at + ahead, len(self.toks) - 1)].kind
+
+    def pos(self) -> int:
+        return self.toks[self.at].pos
+
+    def next(mut self):
+        if self.at + 1 < len(self.toks):
+            self.at += 1
+
+    def sees(self, s: str, ahead: int) -> bool:
+        t = self.toks[min(self.at + ahead, len(self.toks) - 1)]
+        return (t.kind == T_NAME or t.kind == T_SYMBOL) and t.end - t.pos == len(s) and has_at(self.text, t.pos, s)
+
+    def name_ahead(self, ahead: int) -> bool:
+        if self.kind(ahead) != T_NAME:
+            return False
+        for w in ["def", "theorem", "inductive", "fun", "let", "in", "Prop", "Type"]:
+            if self.sees(w, ahead):
+                return False
+        return True
+
+    def fail(mut self, why: str):
+        if not self.failed:
+            self.failed = True
+            self.why = why.copy()
+
+    def eat(mut self, s: str) -> bool:
+        if self.sees(s, 0):
+            self.next()
+            return True
+        return False
+
+    def expect(mut self, s: str):
+        if self.failed:
+            return
+        if not self.eat(s):
+            m = "expected ".copy()
+            for ch in s:
+                m.append(ch)
+            self.failed = True
+            self.why = m
+
+    def binder_ahead(self) -> bool:
+        if not self.sees("(", 0) or not self.name_ahead(1):
+            return False
+        n = 1
+        while self.name_ahead(n):
+            decreases len(self.toks) - self.at - n
+            n += 1
+        return self.sees(":", n)
+
+    def starter(self) -> bool:
+        return self.kind(0) == T_END or self.sees("def", 0) or self.sees("theorem", 0) or self.sees("inductive", 0)
+
+    def skip(mut self):
+        while not self.starter():
+            decreases len(self.toks) - self.at
+            self.next()
+
+    def atom_ahead(self) -> bool:
+        return self.name_ahead(0) or self.sees("(", 0) or self.sees("Prop", 0) or self.sees("Type", 0)
+
+def read_name(mut p: Reader, mut ns: Names, prefix: list[u8]) -> int:
+    if p.failed or not p.name_ahead(0):
+        p.fail("expected a name")
+        return -1
+    t = p.toks[p.at]
+    p.next()
+    full = prefix.copy()
+    for i in range(t.pos, t.end):
+        full.append(p.text[i])
+    return intern(ns, full)
+
+def read_binders(mut p: Reader, mut ns: Names, mut out: list[Binder]):
+    diverges
+    while not p.failed and p.binder_ahead():
+        diverges
+        p.next()
+        names: list[int] = []
+        while p.name_ahead(0):
+            diverges
+            x = read_name(p, ns, "")
+            names.append(x)
+        p.expect(":")
+        domain = read_term(p, ns)
+        p.expect(")")
+        for bound in names:
+            out.append(Binder(bound, domain))
+
+def fold(bs: list[Binder], body: Tree, function: bool) -> Tree:
+    t = body
+    for i in range(len(bs) - 1, -1, -1):
+        if function:
+            t = Tree.Fun(bs[i].name, bs[i].domain, t)
+        else:
+            t = Tree.Pi(bs[i].name, bs[i].domain, t)
+    return t
+
+def read_sort(mut p: Reader) -> int:
+    if p.eat("Prop"):
+        return 0
+    if p.eat("Type"):
+        level = 0
+        if p.kind(0) == T_NUMBER:
+            t = p.toks[p.at]
+            for i in range(t.pos, t.end):
+                if level <= MAX_LEVEL:
+                    level = level * 10 + (int(p.text[i]) - 48)
+            if level >= MAX_LEVEL:
+                p.fail("level too large")
+                return 0
+            p.next()
+        return level + 1
+    p.fail("expected a sort")
+    return 0
+
+def read_atom(mut p: Reader, mut ns: Names) -> Tree:
+    diverges
+    if p.failed:
+        return Tree.Sort(0)
+    if p.eat("("):
+        t = read_term(p, ns)
+        p.expect(")")
+        return t
+    if p.sees("Prop", 0) or p.sees("Type", 0):
+        level = read_sort(p)
+        return Tree.Sort(level)
+    if p.name_ahead(0):
+        tok = p.toks[p.at]
+        x = read_name(p, ns, "")
+        if for_recursor(ns.all[x]):
+            if p.eat("["):
+                of = intern(ns, p.text[tok.pos:tok.end - 4])
+                into = read_sort(p)
+                p.expect("]")
+                return Tree.Rec(x, of, into)
+        return Tree.Name(x)
+    p.fail("expected a term")
+    return Tree.Sort(0)
+
+def read_application(mut p: Reader, mut ns: Names) -> Tree:
+    diverges
+    f = read_atom(p, ns)
+    while not p.failed and p.atom_ahead():
+        diverges
+        a = read_atom(p, ns)
+        f = Tree.App(f, a)
+    return f
+
+def read_term(mut p: Reader, mut ns: Names) -> Tree:
+    diverges
+    bs: list[Binder] = []
+    if p.failed:
+        return Tree.Sort(0)
+    if p.eat("fun"):
+        if not p.binder_ahead():
+            p.fail("expected a parameter")
+        read_binders(p, ns, bs)
+        p.expect("=>")
+        inside = read_term(p, ns)
+        return fold(bs, inside, True)
+    if p.eat("let"):
+        x = read_name(p, ns, "")
+        p.expect(":")
+        type = read_term(p, ns)
+        p.expect(":=")
+        value = read_term(p, ns)
+        p.expect("in")
+        rest = read_term(p, ns)
+        return Tree.Let(x, type, value, rest)
+    if p.binder_ahead():
+        read_binders(p, ns, bs)
+        p.expect("->")
+        result = read_term(p, ns)
+        return fold(bs, result, False)
+    left = read_application(p, ns)
+    if p.eat("->"):
+        right = read_term(p, ns)
+        return Tree.Pi(-1, left, right)
+    return left
+
+def read_ctors(mut p: Reader, mut ns: Names, prefix: list[u8], mut out: list[Ctor]):
+    diverges
+    more = True
+    while more:
+        diverges
+        more = p.eat("|")
+        if more:
+            pos = p.toks[p.at - 1].pos
+            x = read_name(p, ns, prefix)
+            bs: list[Binder] = []
+            read_binders(p, ns, bs)
+            p.expect(":")
+            type = read_term(p, ns)
+            if not p.failed and not p.starter() and not p.sees("|", 0):
+                p.fail("expected a constructor")
+            if p.failed:
+                out.append(Ctor(x, [], Tree.Sort(0), pos, False))
+                p.skip()
+                more = False
+            else:
+                out.append(Ctor(x, bs, type, pos, True))
+
+def read_decl(mut p: Reader, mut ns: Names) -> Decl:
+    diverges
+    start = p.pos()
+    p.failed = False
+    p.why = []
+    kind = D_DEF
+    if p.sees("theorem", 0):
+        kind = D_THEOREM
+    elif p.sees("inductive", 0):
+        kind = D_INDUCTIVE
+    elif not p.sees("def", 0):
+        p.fail("expected a declaration")
+    p.next()
+    name = read_name(p, ns, "")
+    bs: list[Binder] = []
+    read_binders(p, ns, bs)
+    p.expect(":")
+    type = read_term(p, ns)
+    value = Tree.Sort(0)
+    ctors: list[Ctor] = []
+    if kind == D_INDUCTIVE:
+        if not p.failed and not p.starter() and not p.sees("|", 0):
+            p.fail("expected a constructor")
+        if not p.failed:
+            prefix = ns.all[name].copy()
+            prefix.append(".")
+            read_ctors(p, ns, prefix, ctors)
+            p.failed = False
+            return Decl(kind, name, bs, type, value, ctors, start, True)
+    else:
+        p.expect(":=")
+        value = read_term(p, ns)
+        if not p.failed and not p.starter():
+            p.fail("expected the next declaration")
+        if not p.failed:
+            return Decl(kind, name, bs, type, value, ctors, start, True)
+    p.skip()
+    return Decl(kind, name, bs, type, value, ctors, start, False)

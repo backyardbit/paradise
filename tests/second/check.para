@@ -1,0 +1,845 @@
+enum Term:
+    Var(index: int)
+    Sort(level: int)
+    Const(id: int)
+    Rec(ind: int, level: int)
+    Free(atom: int)
+    Pi(domain: Term, body: Term)
+    Lam(domain: Term, body: Term)
+    App(fn: Term, arg: Term)
+    Let(type: Term, value: Term, body: Term)
+
+E_DEF = 0
+E_IND = 1
+E_CTOR = 2
+
+class Entry:
+    kind: int
+    name: int
+    type: Term
+    value: Term
+    ind: int
+    params: int
+    indices: int
+    level: int
+    fields: int
+    ctors: list[int]
+    ready: bool
+    rec: Term
+
+enum Ctx:
+    Empty
+    Bind(type: Term, rest: Ctx)
+
+class Hole:
+    atom: int
+    type: Term
+
+class Checker:
+    env: list[Entry]
+    atoms: int
+    failed: bool
+    why: list[u8]
+    where: int
+
+    def fail(mut self, why: str):
+        if not self.failed:
+            self.failed = True
+            self.why = why.copy()
+
+    def fresh(mut self) -> int:
+        self.atoms += 1
+        return self.atoms
+
+def find(env: list[Entry], name: int) -> int:
+    for i in range(len(env)):
+        if env[i].name == name:
+            return i
+    return -1
+
+def equal(a: Term, b: Term) -> bool:
+    diverges
+    match a:
+        case Var(i):
+            match b:
+                case Var(j):
+                    return i == j
+                case _:
+                    return False
+        case Sort(i):
+            match b:
+                case Sort(j):
+                    return i == j
+                case _:
+                    return False
+        case Const(i):
+            match b:
+                case Const(j):
+                    return i == j
+                case _:
+                    return False
+        case Rec(i, level):
+            match b:
+                case Rec(j, other):
+                    return i == j and level == other
+                case _:
+                    return False
+        case Free(i):
+            match b:
+                case Free(j):
+                    return i == j
+                case _:
+                    return False
+        case Pi(x, y):
+            match b:
+                case Pi(x2, y2):
+                    return equal(x, x2) and equal(y, y2)
+                case _:
+                    return False
+        case Lam(x, y):
+            match b:
+                case Lam(x2, y2):
+                    return equal(x, x2) and equal(y, y2)
+                case _:
+                    return False
+        case App(x, y):
+            match b:
+                case App(x2, y2):
+                    return equal(x, x2) and equal(y, y2)
+                case _:
+                    return False
+        case Let(x, y, z):
+            match b:
+                case Let(x2, y2, z2):
+                    return equal(x, x2) and equal(y, y2) and equal(z, z2)
+                case _:
+                    return False
+
+def lift(t: Term, n: int, cutoff: int) -> Term:
+    diverges
+    if n == 0:
+        return t
+    match t:
+        case Var(i):
+            if i >= cutoff:
+                return Term.Var(i + n)
+            return t
+        case Pi(x, y):
+            return Term.Pi(lift(x, n, cutoff), lift(y, n, cutoff + 1))
+        case Lam(x, y):
+            return Term.Lam(lift(x, n, cutoff), lift(y, n, cutoff + 1))
+        case App(x, y):
+            return Term.App(lift(x, n, cutoff), lift(y, n, cutoff))
+        case Let(x, y, z):
+            return Term.Let(lift(x, n, cutoff), lift(y, n, cutoff), lift(z, n, cutoff + 1))
+        case _:
+            return t
+
+def subst(t: Term, s: Term, j: int) -> Term:
+    diverges
+    match t:
+        case Var(i):
+            if i == j:
+                return lift(s, j, 0)
+            if i > j:
+                return Term.Var(i - 1)
+            return t
+        case Pi(x, y):
+            return Term.Pi(subst(x, s, j), subst(y, s, j + 1))
+        case Lam(x, y):
+            return Term.Lam(subst(x, s, j), subst(y, s, j + 1))
+        case App(x, y):
+            return Term.App(subst(x, s, j), subst(y, s, j))
+        case Let(x, y, z):
+            return Term.Let(subst(x, s, j), subst(y, s, j), subst(z, s, j + 1))
+        case _:
+            return t
+
+def occurs(t: Term, ind: int) -> bool:
+    diverges
+    match t:
+        case Const(id):
+            return id == ind
+        case Rec(id, _):
+            return id == ind
+        case Pi(x, y):
+            return occurs(x, ind) or occurs(y, ind)
+        case Lam(x, y):
+            return occurs(x, ind) or occurs(y, ind)
+        case App(x, y):
+            return occurs(x, ind) or occurs(y, ind)
+        case Let(x, y, z):
+            return occurs(x, ind) or occurs(y, ind) or occurs(z, ind)
+        case _:
+            return False
+
+def head_of(t: Term) -> Term:
+    diverges
+    match t:
+        case App(f, _):
+            return head_of(f)
+        case _:
+            return t
+
+def collect_args(t: Term, mut out: list[Term]):
+    diverges
+    match t:
+        case App(f, a):
+            collect_args(f, out)
+            out.append(a)
+        case _:
+            pass
+
+def args_of(t: Term) -> list[Term]:
+    diverges
+    out: list[Term] = []
+    collect_args(t, out)
+    return out
+
+def apps(f: Term, args: list[Term], start: int) -> Term:
+    t = f
+    for i in range(start, len(args)):
+        t = Term.App(t, args[i])
+    return t
+
+def frees(hs: list[Hole]) -> list[Term]:
+    out: list[Term] = []
+    for h in hs:
+        out.append(Term.Free(h.atom))
+    return out
+
+def pi_domain(t: Term) -> Term:
+    match t:
+        case Pi(x, _):
+            return x
+        case _:
+            return t
+
+def pi_body(t: Term) -> Term:
+    match t:
+        case Pi(_, y):
+            return y
+        case _:
+            return t
+
+def is_pi(t: Term) -> bool:
+    match t:
+        case Pi(_, _):
+            return True
+        case _:
+            return False
+
+def close(t: Term, atom: int, depth: int) -> Term:
+    diverges
+    match t:
+        case Free(a):
+            if a == atom:
+                return Term.Var(depth)
+            return t
+        case Pi(x, y):
+            return Term.Pi(close(x, atom, depth), close(y, atom, depth + 1))
+        case Lam(x, y):
+            return Term.Lam(close(x, atom, depth), close(y, atom, depth + 1))
+        case App(x, y):
+            return Term.App(close(x, atom, depth), close(y, atom, depth))
+        case Let(x, y, z):
+            return Term.Let(close(x, atom, depth), close(y, atom, depth), close(z, atom, depth + 1))
+        case _:
+            return t
+
+def pis(hs: list[Hole], body: Term) -> Term:
+    diverges
+    t = body
+    for i in range(len(hs) - 1, -1, -1):
+        t = Term.Pi(hs[i].type, close(t, hs[i].atom, 0))
+    return t
+
+def set_level(t: Term, level: int) -> Term:
+    diverges
+    match t:
+        case Sort(l):
+            if l < 0:
+                return Term.Sort(level)
+            return t
+        case Pi(x, y):
+            return Term.Pi(set_level(x, level), set_level(y, level))
+        case Lam(x, y):
+            return Term.Lam(set_level(x, level), set_level(y, level))
+        case App(x, y):
+            return Term.App(set_level(x, level), set_level(y, level))
+        case Let(x, y, z):
+            return Term.Let(set_level(x, level), set_level(y, level), set_level(z, level))
+        case _:
+            return t
+
+class Step:
+    took: bool
+    term: Term
+
+def recurse(env: list[Entry], t: Term) -> Step:
+    diverges
+    head = head_of(t)
+    match head:
+        case Rec(ind, _):
+            n = env[ind].params
+            count = len(env[ind].ctors)
+            args = args_of(t)
+            if len(args) != n + 1 + count + env[ind].indices + 1:
+                return Step(False, t)
+            major = whnf(env, args[len(args) - 1])
+            given = args_of(major)
+            made_by = head_of(major)
+            match made_by:
+                case Const(id):
+                    which = -1
+                    for i in range(count):
+                        if env[ind].ctors[i] == id:
+                            which = i
+                    if which < 0:
+                        return Step(False, t)
+                    if len(given) != n + env[id].fields:
+                        return Step(False, t)
+                    upto_cases = apps(head, args[0:n + 1 + count], 0)
+                    out = apps(args[n + 1 + which], given, n)
+                    ty = env[id].type
+                    declared = ty
+                    for i in range(n):
+                        ty = subst(pi_body(ty), args[i], 0)
+                        declared = pi_body(declared)
+                    for i in range(n, len(given)):
+                        if occurs(pi_domain(declared), ind):
+                            domains: list[Term] = []
+                            last = pi_domain(ty)
+                            while is_pi(last):
+                                diverges
+                                domains.append(pi_domain(last))
+                                last = pi_body(last)
+                            depth = len(domains)
+                            again = apps(lift(upto_cases, depth, 0), args_of(last), n)
+                            r = lift(given[i], depth, 0)
+                            for b in range(depth):
+                                r = Term.App(r, Term.Var(depth - 1 - b))
+                            r = Term.App(again, r)
+                            for b in range(depth - 1, -1, -1):
+                                r = Term.Lam(domains[b], r)
+                            out = Term.App(out, r)
+                        ty = subst(pi_body(ty), given[i], 0)
+                        declared = pi_body(declared)
+                    return Step(True, out)
+                case _:
+                    return Step(False, t)
+        case _:
+            return Step(False, t)
+
+def whnf(env: list[Entry], t: Term) -> Term:
+    diverges
+    match t:
+        case App(fn, arg):
+            f = whnf(env, fn)
+            match f:
+                case Lam(_, inside):
+                    return whnf(env, subst(inside, arg, 0))
+                case _:
+                    pass
+            stuck = Term.App(f, arg)
+            step = recurse(env, stuck)
+            if step.took:
+                return whnf(env, step.term)
+            return stuck
+        case Const(id):
+            if env[id].kind == E_DEF:
+                return whnf(env, env[id].value)
+            return t
+        case Let(_, value, rest):
+            return whnf(env, subst(rest, value, 0))
+        case _:
+            return t
+
+def var_type(ctx: Ctx, index: int) -> Term:
+    c = ctx
+    for i in range(index):
+        match c:
+            case Empty:
+                return Term.Sort(0)
+            case Bind(_, rest):
+                c = rest
+    match c:
+        case Empty:
+            return Term.Sort(0)
+        case Bind(type, _):
+            return lift(type, index + 1, 0)
+
+def sort_level(t: Term) -> int:
+    match t:
+        case Sort(level):
+            return level
+        case _:
+            return -1
+
+def type_of(env: list[Entry], ctx: Ctx, t: Term) -> Term:
+    diverges
+    match t:
+        case Var(i):
+            return var_type(ctx, i)
+        case Sort(level):
+            return Term.Sort(level + 1)
+        case Const(id):
+            return env[id].type
+        case Rec(ind, level):
+            return set_level(env[ind].rec, level)
+        case Free(_):
+            return Term.Sort(0)
+        case Pi(x, y):
+            from_level = sort_level(whnf(env, type_of(env, ctx, x)))
+            to_level = sort_level(whnf(env, type_of(env, Ctx.Bind(x, ctx), y)))
+            if to_level == 0:
+                return Term.Sort(0)
+            return Term.Sort(max(from_level, to_level))
+        case Lam(x, y):
+            return Term.Pi(x, type_of(env, Ctx.Bind(x, ctx), y))
+        case App(f, a):
+            return subst(pi_body(whnf(env, type_of(env, ctx, f))), a, 0)
+        case Let(_, value, rest):
+            return type_of(env, ctx, subst(rest, value, 0))
+
+def is_proof(env: list[Entry], ctx: Ctx, t: Term) -> bool:
+    diverges
+    return sort_level(whnf(env, type_of(env, ctx, type_of(env, ctx, t)))) == 0
+
+def conv_stuck(env: list[Entry], ctx: Ctx, a: Term, b: Term) -> bool:
+    diverges
+    match a:
+        case App(f, x):
+            match b:
+                case App(g, y):
+                    return conv_stuck(env, ctx, f, g) and conv(env, ctx, x, y)
+                case _:
+                    return False
+        case Var(_):
+            return equal(a, b)
+        case Const(_):
+            return equal(a, b)
+        case Rec(_, _):
+            return equal(a, b)
+        case _:
+            return False
+
+def conv(env: list[Entry], ctx: Ctx, a: Term, b: Term) -> bool:
+    diverges
+    if equal(a, b):
+        return True
+    if is_proof(env, ctx, a) and is_proof(env, ctx, b):
+        return True
+    x = whnf(env, a)
+    y = whnf(env, b)
+    if equal(x, y):
+        return True
+    match x:
+        case Lam(domain, inside):
+            match y:
+                case Lam(domain2, inside2):
+                    return conv(env, ctx, domain, domain2) and conv(env, Ctx.Bind(domain, ctx), inside, inside2)
+                case _:
+                    return conv(env, Ctx.Bind(domain, ctx), inside, Term.App(lift(y, 1, 0), Term.Var(0)))
+        case _:
+            pass
+    match y:
+        case Lam(domain3, inside3):
+            return conv(env, Ctx.Bind(domain3, ctx), Term.App(lift(x, 1, 0), Term.Var(0)), inside3)
+        case _:
+            pass
+    match x:
+        case Sort(level):
+            return level == sort_level(y)
+        case Pi(left, right):
+            match y:
+                case Pi(left2, right2):
+                    return conv(env, ctx, left, left2) and conv(env, Ctx.Bind(left, ctx), right, right2)
+                case _:
+                    return False
+        case App(f, arg):
+            match y:
+                case App(g, arg2):
+                    return conv_stuck(env, ctx, f, g) and conv(env, ctx, arg, arg2)
+                case _:
+                    return False
+        case _:
+            return False
+
+def sort_of(mut c: Checker, ctx: Ctx, t: Term) -> int:
+    diverges
+    type = infer(c, ctx, t)
+    if c.failed:
+        return 0
+    level = sort_level(whnf(c.env, type))
+    if level < 0:
+        c.fail("not a type")
+        return 0
+    return level
+
+def infer(mut c: Checker, ctx: Ctx, t: Term) -> Term:
+    diverges
+    bad = Term.Sort(0)
+    if c.failed:
+        return bad
+    match t:
+        case Var(i):
+            return var_type(ctx, i)
+        case Sort(level):
+            if not 0 <= level <= MAX_LEVEL:
+                c.fail("level too large")
+                return bad
+            return Term.Sort(level + 1)
+        case Const(id):
+            return c.env[id].type
+        case Rec(ind, level):
+            if c.env[ind].kind != E_IND or not c.env[ind].ready:
+                c.fail("no recursor yet")
+                return bad
+            if not 0 <= level <= MAX_LEVEL:
+                c.fail("level too large")
+                return bad
+            if c.env[ind].level == 0 and level != 0 and len(c.env[ind].ctors) > 0:
+                c.fail("a proposition's recursor computes into Prop only")
+                return bad
+            return set_level(c.env[ind].rec, level)
+        case Free(_):
+            c.fail("a variable without a binder")
+            return bad
+        case Pi(x, y):
+            from_level = sort_of(c, ctx, x)
+            to_level = sort_of(c, Ctx.Bind(x, ctx), y)
+            if c.failed or to_level == 0:
+                return bad
+            return Term.Sort(max(from_level, to_level))
+        case Lam(x, y):
+            sort_of(c, ctx, x)
+            inside = infer(c, Ctx.Bind(x, ctx), y)
+            return Term.Pi(x, inside)
+        case App(f, a):
+            got = infer(c, ctx, f)
+            if c.failed:
+                return bad
+            fn = whnf(c.env, got)
+            match fn:
+                case Pi(domain, result):
+                    check(c, ctx, a, domain)
+                    return subst(result, a, 0)
+                case _:
+                    c.fail("not a function")
+                    return bad
+        case Let(type, value, rest):
+            sort_of(c, ctx, type)
+            check(c, ctx, value, type)
+            if c.failed:
+                return bad
+            return infer(c, ctx, subst(rest, value, 0))
+
+def check(mut c: Checker, ctx: Ctx, t: Term, want: Term):
+    diverges
+    got = infer(c, ctx, t)
+    if c.failed:
+        return
+    if not conv(c.env, ctx, got, want):
+        c.fail("wrong type")
+
+def resolve(mut c: Checker, t: Tree, mut scope: list[int]) -> Term:
+    diverges
+    bad = Term.Sort(0)
+    match t:
+        case Name(x):
+            for i in range(len(scope) - 1, -1, -1):
+                if scope[i] == x:
+                    return Term.Var(len(scope) - 1 - i)
+            id = find(c.env, x)
+            if id < 0:
+                c.fail("there is no such name")
+                return bad
+            return Term.Const(id)
+        case Sort(level):
+            return Term.Sort(level)
+        case Rec(full, type, level):
+            for s in scope:
+                if s == full:
+                    c.fail("there is no such recursor")
+            id = find(c.env, type)
+            if id < 0:
+                c.fail("there is no such recursor")
+                return bad
+            if c.env[id].kind != E_IND:
+                c.fail("there is no such recursor")
+            return Term.Rec(id, level)
+        case App(f, a):
+            fn = resolve(c, f, scope)
+            arg = resolve(c, a, scope)
+            return Term.App(fn, arg)
+        case Fun(x, domain, body):
+            left = resolve(c, domain, scope)
+            scope.append(x)
+            right = resolve(c, body, scope)
+            scope.pop()
+            return Term.Lam(left, right)
+        case Pi(x, domain, body):
+            left = resolve(c, domain, scope)
+            scope.append(x)
+            right = resolve(c, body, scope)
+            scope.pop()
+            return Term.Pi(left, right)
+        case Let(x, type, value, body):
+            left = resolve(c, type, scope)
+            given = resolve(c, value, scope)
+            scope.append(x)
+            right = resolve(c, body, scope)
+            scope.pop()
+            return Term.Let(left, given, right)
+
+def open_pis(mut c: Checker, t: Term, count: int, mut out: list[Hole]) -> Term:
+    diverges
+    rest = t
+    for i in range(count):
+        if not is_pi(rest):
+            c.fail("too few arguments")
+            return rest
+        atom = c.fresh()
+        out.append(Hole(atom, pi_domain(rest)))
+        rest = subst(pi_body(rest), Term.Free(atom), 0)
+    return rest
+
+def is_self(mut c: Checker, ind: int, params: list[Term], t: Term):
+    diverges
+    args = args_of(t)
+    n = len(params)
+    if not equal(head_of(t), Term.Const(ind)) or len(args) != n + c.env[ind].indices:
+        c.fail("not the inductive type with its parameters")
+        return
+    for i in range(n):
+        if not equal(args[i], params[i]):
+            c.fail("not the inductive type with its parameters")
+    for i in range(n, len(args)):
+        if occurs(args[i], ind):
+            c.fail("the type is used in its own indices")
+
+def check_constructor(mut c: Checker, ind: int, type: Term) -> int:
+    diverges
+    n = c.env[ind].params
+    level = c.env[ind].level
+    ctx = Ctx.Empty
+    t = c.env[ind].type
+    for i in range(n):
+        ctx = Ctx.Bind(pi_domain(t), ctx)
+        t = pi_body(t)
+    fields = 0
+    t = type
+    while is_pi(t):
+        diverges
+        s = sort_of(c, ctx, pi_domain(t))
+        if c.failed:
+            return 0
+        if level != 0 and s > level:
+            c.fail("an argument is too large for the type")
+            return 0
+        ctx = Ctx.Bind(pi_domain(t), ctx)
+        t = pi_body(t)
+        fields += 1
+    sort_of(c, ctx, t)
+    if c.failed:
+        return 0
+    params: list[Term] = []
+    for i in range(n):
+        atom = c.fresh()
+        params.append(Term.Free(atom))
+    t = type
+    for i in range(n - 1, -1, -1):
+        t = subst(t, params[i], 0)
+    while is_pi(t) and not c.failed:
+        diverges
+        if occurs(pi_domain(t), ind):
+            d = pi_domain(t)
+            while is_pi(d):
+                diverges
+                if occurs(pi_domain(d), ind):
+                    c.fail("not strictly positive")
+                atom = c.fresh()
+                d = subst(pi_body(d), Term.Free(atom), 0)
+            is_self(c, ind, params, d)
+        atom = c.fresh()
+        t = subst(pi_body(t), Term.Free(atom), 0)
+    is_self(c, ind, params, t)
+    return fields
+
+def make_recursor(mut c: Checker, ind: int) -> Term:
+    diverges
+    n = c.env[ind].params
+    m = c.env[ind].indices
+    params: list[Hole] = []
+    arity = open_pis(c, c.env[ind].type, n, params)
+    ps = frees(params)
+    applied = apps(Term.Const(ind), ps, 0)
+    motive = c.fresh()
+    x = c.fresh()
+    binders: list[Hole] = []
+    open_pis(c, arity, m, binders)
+    of_indices = apps(applied, frees(binders), 0)
+    binders.append(Hole(x, of_indices))
+    motive_type = pis(binders, Term.Sort(-1))
+    holes = params.copy()
+    holes.append(Hole(motive, motive_type))
+    for k in range(len(c.env[ind].ctors)):
+        id = c.env[ind].ctors[k]
+        ct = c.env[id].type
+        for p in ps:
+            ct = subst(pi_body(ct), p, 0)
+        fields: list[Hole] = []
+        results: list[Hole] = []
+        while is_pi(ct):
+            diverges
+            f = c.fresh()
+            fields.append(Hole(f, pi_domain(ct)))
+            if occurs(pi_domain(ct), ind):
+                bs: list[Hole] = []
+                last = open_whole(c, pi_domain(ct), bs)
+                got = Term.App(apps(Term.Free(motive), args_of(last), n), apps(Term.Free(f), frees(bs), 0))
+                result = c.fresh()
+                results.append(Hole(result, pis(bs, got)))
+            ct = subst(pi_body(ct), Term.Free(f), 0)
+        made = apps(apps(Term.Const(id), ps, 0), frees(fields), 0)
+        for r in results:
+            fields.append(Hole(r.atom, r.type))
+        which = c.fresh()
+        holes.append(Hole(which, pis(fields, Term.App(apps(Term.Free(motive), args_of(ct), n), made))))
+    indices: list[Hole] = []
+    open_pis(c, arity, m, indices)
+    ixs = frees(indices)
+    for h in indices:
+        holes.append(Hole(h.atom, h.type))
+    holes.append(Hole(x, apps(applied, ixs, 0)))
+    return pis(holes, Term.App(apps(Term.Free(motive), ixs, 0), Term.Free(x)))
+
+def open_whole(mut c: Checker, t: Term, mut out: list[Hole]) -> Term:
+    diverges
+    rest = t
+    while is_pi(rest):
+        diverges
+        atom = c.fresh()
+        out.append(Hole(atom, pi_domain(rest)))
+        rest = subst(pi_body(rest), Term.Free(atom), 0)
+    return rest
+
+def entry(kind: int, name: int, type: Term) -> Entry:
+    return Entry(kind, name, type, Term.Sort(0), -1, 0, 0, 0, 0, [], False, Term.Sort(0))
+
+def add_definition(mut c: Checker, ns: Names, d: Decl):
+    diverges
+    if find(c.env, d.name) >= 0 or for_recursor(ns.all[d.name]):
+        c.fail("already defined")
+        return
+    scope: list[int] = []
+    type = resolve(c, fold(d.binders, d.type, False), scope)
+    value = resolve(c, fold(d.binders, d.value, True), scope)
+    level = sort_of(c, Ctx.Empty, type)
+    if c.failed:
+        return
+    if d.kind == D_THEOREM and level != 0:
+        c.fail("not a proposition")
+        return
+    check(c, Ctx.Empty, value, type)
+    if c.failed:
+        return
+    e = entry(E_DEF, d.name, type)
+    e.value = value
+    c.env.append(e)
+
+def add_constructors(mut c: Checker, ns: Names, d: Decl, ind: int, mut made: list[Entry]):
+    diverges
+    n = c.env[ind].params
+    for k in range(len(d.ctors)):
+        if c.failed:
+            return
+        c.where = d.ctors[k].pos
+        if not d.ctors[k].ok:
+            c.fail("a constructor that can't be read")
+            return
+        name = d.ctors[k].name
+        taken = find(c.env, name) >= 0 or for_recursor(ns.all[name])
+        for other in made:
+            if other.name == name:
+                taken = True
+        if taken:
+            c.fail("already defined")
+            return
+        scope: list[int] = []
+        for b in d.binders:
+            scope.append(b.name)
+        type = resolve(c, fold(d.ctors[k].binders, d.ctors[k].type, False), scope)
+        if c.failed:
+            return
+        fields = check_constructor(c, ind, type)
+        if c.failed:
+            return
+        whole = type
+        domains: list[Term] = []
+        t = c.env[ind].type
+        for i in range(n):
+            domains.append(pi_domain(t))
+            t = pi_body(t)
+        for i in range(n - 1, -1, -1):
+            whole = Term.Pi(domains[i], whole)
+        e = entry(E_CTOR, name, whole)
+        e.ind = ind
+        e.fields = fields
+        made.append(e)
+    c.where = -1
+
+def add_inductive(mut c: Checker, ns: Names, d: Decl):
+    diverges
+    if find(c.env, d.name) >= 0 or for_recursor(ns.all[d.name]):
+        c.fail("already defined")
+        return
+    scope: list[int] = []
+    type = resolve(c, fold(d.binders, d.type, False), scope)
+    sort_of(c, Ctx.Empty, type)
+    if c.failed:
+        return
+    n = len(d.binders)
+    m = 0
+    last = type
+    for i in range(n):
+        last = pi_body(last)
+    while is_pi(last):
+        diverges
+        m += 1
+        last = pi_body(last)
+    if sort_level(last) < 0:
+        c.fail("an inductive type must be in a sort")
+        return
+    ind = len(c.env)
+    e = entry(E_IND, d.name, type)
+    e.ind = ind
+    e.params = n
+    e.indices = m
+    e.level = sort_level(last)
+    c.env.append(e)
+    made: list[Entry] = []
+    add_constructors(c, ns, d, ind, made)
+    if not c.failed:
+        for k in range(len(made)):
+            at = len(c.env)
+            c.env[ind].ctors.append(at)
+            c.env.append(made[k].copy())
+        rec = make_recursor(c, ind)
+        c.env[ind].rec = rec
+        c.env[ind].ready = True
+    if c.failed:
+        while len(c.env) > ind:
+            diverges
+            c.env.pop()
+
+def add(mut c: Checker, ns: Names, d: Decl):
+    diverges
+    c.failed = False
+    c.why = []
+    c.where = -1
+    if d.kind == D_INDUCTIVE:
+        add_inductive(c, ns, d)
+    else:
+        add_definition(c, ns, d)

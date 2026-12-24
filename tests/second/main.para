@@ -1,0 +1,57 @@
+def line_of(text: list[u8], pos: int) -> int:
+    line = 1
+    for i in range(min(pos, len(text))):
+        if text[i] == "\n":
+            line += 1
+    return line
+
+def reject(text: list[u8], pos: int, why: list[u8]):
+    print("line ", end="")
+    print(line_of(text, pos), end=": ")
+    write(why)
+    print()
+
+def main() -> int:
+    diverges
+    argv = args()
+    if len(argv) < 2 or argv[0] != "check":
+        print("usage: second check FILE.proof...")
+        return 2
+    text: list[u8] = []
+    for i in range(1, len(argv)):
+        data: list[u8] = []
+        if not read_file(argv[i], data):
+            print("second: can't read ", end="")
+            write(argv[i])
+            print()
+            return 2
+        for ch in data:
+            text.append(ch)
+        text.append("\n")
+    toks: list[Token] = []
+    tokens(text, toks)
+    p = Reader(text.copy(), toks, 0, False, [])
+    ns = Names([])
+    c = Checker([], 0, False, [], -1)
+    good = 0
+    bad = 0
+    while p.kind(0) != T_END:
+        diverges
+        d = read_decl(p, ns)
+        if not d.ok:
+            reject(text, d.pos, p.why)
+            bad += 1
+        else:
+            add(c, ns, d)
+            if c.failed:
+                at = d.pos
+                if c.where >= 0:
+                    at = c.where
+                reject(text, at, c.why)
+                bad += 1
+            else:
+                good += 1
+    print(good, "accepted,", bad, "rejected")
+    if bad > 0:
+        return 1
+    return 0

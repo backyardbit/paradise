@@ -1,0 +1,17 @@
+# prints: hello
+# prints: status 0
+# prints: status 3
+# prints: can't start: 127
+# prints: stopped for time: -2
+
+def main():
+    out: list[u8] = []
+    status = run(["echo".copy(), "hello".copy()], out)
+    write(out)
+    print("status", status)
+    status = run_within(["sh".copy(), "-c".copy(), "exit 3".copy()], out, 5, 0)
+    print("status", status)
+    status = run(["no-such-program-anywhere".copy()], out)
+    print("can't start:", status)
+    status = run_within(["sh".copy(), "-c".copy(), "while :; do :; done".copy()], out, 1, 0)
+    print("stopped for time:", status)

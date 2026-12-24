@@ -1,13 +1,17 @@
-// Paradise runtime. Everything is static, so clang drops whatever a program doesn't use.
+#include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
-// No list may exceed this many elements. The verifier assumes it, and pd_grow enforces it.
 #define PD_MAX_LEN ((int64_t)1 << 48)
 
 #define PD_LIST(T, L) struct L { T *d; int64_t n, cap; };
@@ -22,6 +26,7 @@ static size_t pd_out_n;
 static bool pd_write_all(int fd, const uint8_t *p, size_t n) {
     while (n) {
         ssize_t k = write(fd, p, n);
+        if (k < 0 && errno == EINTR) continue;
         if (k <= 0) return false;
         p += k;
         n -= (size_t)k;
@@ -85,21 +90,28 @@ __attribute__((noinline)) static void *pd_grow(void *d, int64_t *cap, size_t siz
     if (pd_l->n == pd_l->cap) pd_l->d = pd_grow(pd_l->d, &pd_l->cap, sizeof *pd_l->d); \
     pd_l->d[pd_l->n++] = pd_x; } while (0)
 
-// Python's floor division. The divisor is proven non-zero, and the quotient proven to fit.
 static inline int64_t pd_fdiv(int64_t a, int64_t b) { int64_t q = a / b; return q - (a % b != 0 && (a < 0) != (b < 0)); }
 static inline int64_t pd_fmod(int64_t a, int64_t b) { int64_t r = a % b; return r + (r != 0 && (r < 0) != (b < 0) ? b : 0); }
 
-static void pd_read_fd(int fd, L_u8 *out) {
+static bool pd_read_fd(int fd, L_u8 *out) {
     for (;;) {
         if (out->n == out->cap) out->d = pd_grow(out->d, &out->cap, 1);
         ssize_t k = read(fd, out->d + out->n, (size_t)(out->cap - out->n));
-        if (k <= 0) return;
+        if (k < 0 && errno == EINTR) continue;
+        if (k < 0) {
+            out->n = 0;
+            return false;
+        }
+        if (k == 0) return true;
         out->n += k;
     }
 }
-static L_u8 pd_read_input(void) { L_u8 r = {0}; pd_read_fd(0, &r); return r; }
+static L_u8 pd_read_input(void) {
+    L_u8 r = {0};
+    if (!pd_read_fd(0, &r)) pd_die("can't read input\n");
+    return r;
+}
 
-// Paths and arguments are byte lists, so they need a terminating NUL for the system.
 static char *pd_cstr(L_u8 s) {
     char *p = pd_alloc(s.n + 1, 1);
     if (s.n) memcpy(p, s.d, (size_t)s.n);
@@ -113,9 +125,8 @@ static bool pd_read_file(L_u8 path, L_u8 *out) {
     free(p);
     if (fd < 0) return false;
     out->n = 0;
-    pd_read_fd(fd, out);
-    close(fd);
-    return true;
+    bool ok = pd_read_fd(fd, out);
+    return close(fd) == 0 && ok;
 }
 
 static bool pd_write_file(L_u8 path, L_u8 data) {
@@ -127,9 +138,41 @@ static bool pd_write_file(L_u8 path, L_u8 data) {
     return close(fd) == 0 && ok;
 }
 
-// Runs argv[0] from PATH with stdin from /dev/null, and collects its stdout.
-// Returns its exit status, or -1 if it couldn't start or was killed.
-static int64_t pd_run(L_L_u8 argv, L_u8 *out) {
+static int pd_name_order(const void *a, const void *b) {
+    const L_u8 *x = a, *y = b;
+    int64_t n = x->n < y->n ? x->n : y->n;
+    int c = n ? memcmp(x->d, y->d, (size_t)n) : 0;
+    return c ? c : (x->n > y->n) - (x->n < y->n);
+}
+
+static bool pd_list_dir(L_u8 path, L_L_u8 *out) {
+    char *p = pd_cstr(path);
+    DIR *dir = opendir(p);
+    struct dirent *e;
+    free(p);
+    if (!dir) return false;
+    out->n = 0;
+    for (;;) {
+        errno = 0;
+        e = readdir(dir);
+        if (!e) break;
+        L_u8 s = {0};
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        s.n = s.cap = (int64_t)strlen(e->d_name);
+        s.d = pd_alloc(s.n, 1);
+        if (s.n) memcpy(s.d, e->d_name, (size_t)s.n);
+        PD_PUSH(out, s);
+    }
+    bool ok = errno == 0;
+    if (closedir(dir) || !ok) {
+        out->n = 0;
+        return false;
+    }
+    if (out->n) qsort(out->d, (size_t)out->n, sizeof *out->d, pd_name_order);
+    return true;
+}
+
+static int64_t pd_run_within(L_L_u8 argv, L_u8 *out, int64_t seconds, int64_t megabytes) {
     int fds[2], st;
     pd_flush();
     if (argv.n == 0 || pipe(fds)) return -1;
@@ -139,21 +182,95 @@ static int64_t pd_run(L_L_u8 argv, L_u8 *out) {
     pid_t pid = fork();
     if (pid == 0) {
         int nul = open("/dev/null", O_RDONLY);
-        dup2(nul, 0);
-        dup2(fds[1], 1);
-        close(fds[0]);
-        close(fds[1]);
+        if (nul < 0 || dup2(nul, 0) < 0 || dup2(fds[1], 1) < 0) _exit(126);
+        if (nul > 1) close(nul);
+        if (fds[0] > 1) close(fds[0]);
+        if (fds[1] > 1) close(fds[1]);
+        if (seconds > 0) {
+            struct rlimit r = {(rlim_t)seconds, (rlim_t)seconds + 1};
+            if (setrlimit(RLIMIT_CPU, &r)) _exit(126);
+        }
+        if (megabytes > 0) {
+            rlim_t bytes = (rlim_t)megabytes << 20;
+            if ((bytes >> 20) != (uint64_t)megabytes) _exit(126);
+            struct rlimit r = {bytes, bytes};
+            if (setrlimit(RLIMIT_AS, &r)) _exit(126);
+        }
         execvp(av[0], av);
         _exit(127);
     }
     close(fds[1]);
     out->n = 0;
-    if (pid > 0) pd_read_fd(fds[0], out);
+    bool ok = pid > 0 && pd_read_fd(fds[0], out);
     close(fds[0]);
     for (int64_t i = 0; i < argv.n; i++) free(av[i]);
     free(av);
-    if (pid < 0 || waitpid(pid, &st, 0) < 0 || !WIFEXITED(st)) return -1;
+    if (pid < 0) return -1;
+    while (waitpid(pid, &st, 0) < 0) {
+        if (errno != EINTR) return -1;
+    }
+    if (!ok) return -1;
+    if (seconds > 0 && WIFSIGNALED(st) && WTERMSIG(st) == SIGXCPU) return -2;
+    if (!WIFEXITED(st)) return -1;
     return WEXITSTATUS(st);
+}
+
+static int64_t pd_run(L_L_u8 argv, L_u8 *out) { return pd_run_within(argv, out, 0, 0); }
+
+#ifndef PD_STACK
+#define PD_STACK ((size_t)1 << 30)
+#endif
+#define PD_GUARD ((size_t)1 << 20)
+static char *pd_guard;
+static uint8_t pd_signal_stack[1 << 16];
+static int pd_result;
+static int pd_run_main(void);
+
+static void pd_fault(int sig, siginfo_t *info, void *context) {
+    char *at = (char *)info->si_addr;
+    (void)context;
+    if (pd_guard && at >= pd_guard && at < pd_guard + PD_GUARD) pd_die("out of stack\n");
+    signal(sig, SIG_DFL);
+}
+
+static void *pd_thread(void *arg) {
+    stack_t ss = {0}, before;
+    struct sigaction sa;
+    (void)arg;
+    ss.ss_sp = pd_signal_stack;
+    ss.ss_size = sizeof pd_signal_stack;
+    sigaltstack(&ss, &before);
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = pd_fault;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, NULL);
+    sigaction(SIGBUS, &sa, NULL);
+    pd_result = pd_run_main();
+    sigaltstack(&before, NULL);
+    return NULL;
+}
+
+static int pd_start(void) {
+    for (size_t size = PD_STACK; size >= ((size_t)8 << 20); size /= 4) {
+        char *p = mmap(NULL, PD_GUARD + size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        pthread_attr_t attr;
+        pthread_t thread;
+        if (p == MAP_FAILED) continue;
+        if (mprotect(p + PD_GUARD, size, PROT_READ | PROT_WRITE) == 0 && pthread_attr_init(&attr) == 0) {
+            pd_guard = p;
+            bool started = pthread_attr_setstack(&attr, p + PD_GUARD, size) == 0 &&
+                           pthread_create(&thread, &attr, pd_thread, NULL) == 0;
+            pthread_attr_destroy(&attr);
+            if (started) {
+                if (pthread_join(thread, NULL)) pd_die("can't join program thread\n");
+                return pd_result;
+            }
+            pd_guard = NULL;
+        }
+        munmap(p, PD_GUARD + size);
+    }
+    return pd_run_main();
 }
 
 static int pd_argc;

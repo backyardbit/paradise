@@ -1,5 +1,3 @@
-# Every line marked `#!` must be rejected with a message containing that text, and no other line may be.
-
 type UserId = int
 type OrderId = int
 type Name = str
@@ -15,6 +13,27 @@ class Bag:
 
 class Tree:                                 #! contain itself
     kids: list[Tree]
+
+enum Shape:
+    Dot
+    Circle(radius: int)
+    Group(parts: list[Shape], name: str)
+    Circle(size: int)                       #! two variants called `Circle`
+
+enum Never:                                 #! no value of this type
+    More(rest: Never)
+
+enum Left:                                  #! no value of this type
+    L(right: Right)
+
+enum Right:                                 #! no value of this type
+    R(left: Left)
+
+enum Forest:
+    Roots(root: Branch)
+
+class Branch:
+    children: list[Forest]
 
 LIMIT = 10
 START = UserId(1)
@@ -171,3 +190,76 @@ def names(p: Point) -> int:
     print(p)                                #! can't show
     h = bump                                #! no variable `bump`
     return 0
+
+def shapes(s: Shape, n: int, mut out: list[Shape]) -> int:
+    a = Shape.Dot
+    b = Shape.Circle(3)
+    c = a
+    d = a
+    e = Shape.Square(3)                     #! has no variant `Square`
+    f = Shape.Circle(True)                  #! expected `int`
+    g = Shape.Circle()                      #! is missing arguments
+    h = b.radius                            #! use `match`
+    same = a == b
+    out.append(s)
+    match out.pop():                        #! this call changes its arguments
+        case _:
+            pass
+    match n:                                #! needs an enum
+        case Dot:
+            pass
+    match s:                                #! doesn't handle `Group`
+        case Dot:
+            pass
+        case Circle(r):
+            pass
+    match s:
+        case Circle(r):
+            r = 4                           #! can't be changed
+        case Square(q):                     #! has no variant `Square`
+            pass
+        case Circle(q):                     #! already handled
+            pass
+        case Group(parts, name):
+            parts.append(a)                 #! can't be changed
+            mine = parts                    #! only borrowed here
+        case _:
+            pass
+        case Dot:                           #! can never match
+            pass
+    match s:
+        case Circle(n):                     #! already a variable `n`
+            pass
+        case Group(parts):                  #! is missing arguments
+            pass
+        case _:
+            pass
+    match s:
+        case Circle(r):
+            return r
+        case Group(parts, _):
+            return len(parts)
+        case Dot:
+            return 0
+
+def outside(argv: list[list[u8]], mut out: list[u8], name: list[u8]) -> int:
+    requires len(out) == run(argv, out)     #! contracts and proofs can't call `run`
+    a = run(argv, out)
+    b = run_within(argv, out, 1, 64)
+    c = run_within(argv, out)               #! `run_within` is missing arguments
+    d = run_within(argv, out, 1, 64, 0)     #! `run_within` has too many arguments
+    e = run_within(argv, out, name, 64)     #! expected `int`, but this is `list[u8]`
+    f = run_within(argv, out, 1, True)      #! expected `int`, but this is `bool`
+    g = run_within(name, out, 1, 64)        #! expected `list[list[u8]]`, but this is `list[u8]`
+    h = run_within(argv, name, 1, 64)       #! `name` is read-only
+    k: bool = run_within(argv, out, 1, 64)  #! expected `bool`, but this is `int`
+    m = 1 + run_within(argv, out, 1, 64)    #! this call changes its arguments, so it needs its own statement
+    found: list[list[u8]] = []
+    o = list_dir(name, found)
+    p = list_dir(name)                      #! `list_dir` is missing arguments
+    q = list_dir(name, out)                 #! expected `list[list[u8]]`, but this is `list[u8]`
+    r = list_dir(argv, found)               #! expected `list[u8]`, but this is `list[list[u8]]`
+    s = list_dir(name, argv)                #! `argv` is read-only
+    t: int = list_dir(name, found)          #! expected `int`, but this is `bool`
+    u = read_file(name, found)              #! expected `list[u8]`, but this is `list[list[u8]]`
+    return a + b

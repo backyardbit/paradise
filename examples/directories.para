@@ -1,0 +1,13 @@
+# prints: check.para
+# prints: main.para
+# prints: tree.para
+# prints: no such directory
+
+def main():
+    names: list[list[u8]] = []
+    if list_dir("tests/second", names):
+        for name in names:
+            write(name)
+            print()
+    if not list_dir("tests/nowhere", names):
+        print("no such directory")

@@ -1,0 +1,333 @@
+def say(mut out: list[u8], s: list[u8]):
+    for ch in s:
+        out.append(ch)
+
+def say_int(mut out: list[u8], n: int):
+    diverges
+    if n < 0:
+        out.append("-")
+        say_int(out, 0 - n)
+        return
+    if n >= 10:
+        say_int(out, n // 10)
+    out.append(u8(48 + n % 10))
+
+def part_at(s: list[u8], pos: int, part: list[u8]) -> bool:
+    if pos < 0 or pos + len(part) > len(s):
+        return False
+    for i in range(len(part)):
+        if s[pos + i] != part[i]:
+            return False
+    return True
+
+def starts_with(s: list[u8], part: list[u8]) -> bool:
+    return part_at(s, 0, part)
+
+def ends_with(s: list[u8], part: list[u8]) -> bool:
+    return part_at(s, len(s) - len(part), part)
+
+def find_part(s: list[u8], part: list[u8], start: int) -> int:
+    for i in range(max(start, 0), len(s) - len(part) + 1):
+        if part_at(s, i, part):
+            return i
+    return -1
+
+def count_parts(s: list[u8], part: list[u8]) -> int:
+    requires len(part) > 0
+    count = 0
+    at = find_part(s, part, 0)
+    while at >= 0:
+        diverges
+        count += 1
+        at = find_part(s, part, at + len(part))
+    return count
+
+def blank(ch: u8) -> bool:
+    return ch == " " or ch == "\n" or ch == "\r" or ch == "\t"
+
+def trimmed(s: list[u8]) -> list[u8]:
+    start = 0
+    end = len(s)
+    while start < end and blank(s[start]):
+        decreases end - start
+        start += 1
+    while end > start and blank(s[end - 1]):
+        decreases end - start
+        end -= 1
+    return s[start:end]
+
+def split_lines(s: list[u8], mut out: list[list[u8]]):
+    start = 0
+    for i in range(len(s)):
+        if s[i] == "\n":
+            out.append(s[start:i])
+            start = i + 1
+    if start < len(s):
+        out.append(s[start:len(s)])
+
+def tail(s: list[u8], n: int) -> list[u8]:
+    return s[max(0, len(s) - n):len(s)]
+
+def number(s: list[u8]) -> int:
+    if len(s) == 0 or len(s) > 15:
+        return -1
+    n = 0
+    for ch in s:
+        if not "0" <= ch <= "9":
+            return -1
+        n = n * 10 + (int(ch) - 48)
+    return n
+
+def files_in(dir: list[u8], first: list[u8], last: list[u8], mut out: list[list[u8]]) -> bool:
+    names: list[list[u8]] = []
+    if not list_dir(dir, names):
+        print("can't list ", end="")
+        write(dir)
+        print()
+        return False
+    before = len(out)
+    for name in names:
+        if starts_with(name, first) and ends_with(name, last) and len(name) >= len(first) + len(last):
+            path = dir.copy()
+            path.append("/")
+            say(path, name)
+            out.append(path)
+    if len(out) == before:
+        print("no tests matching ", end="")
+        write(dir)
+        print("/", end="")
+        write(first)
+        print("*", end="")
+        write(last)
+        print()
+        return False
+    return True
+
+class Note:
+    line: int
+    text: list[u8]
+
+def quoted_end(text: list[u8], start: int) -> int:
+    requires 0 <= start < len(text)
+    quote = text[start]
+    i = start + 1
+    while i < len(text):
+        decreases len(text) - i
+        if text[i] == quote:
+            return i + 1
+        if text[i] == "\\":
+            i += 1
+        i += 1
+    return len(text)
+
+class ScannedLine:
+    comment: int
+    depth: int
+
+def scan_line(path: list[u8], line: list[u8], depth: int) -> ScannedLine:
+    if ends_with(path, ".proof"):
+        return ScannedLine(find_part(line, "#", 0), 0)
+    shell = path == "build.sh"
+    yaml = ends_with(path, ".yml")
+    i = 0
+    nesting = depth
+    while i < len(line):
+        decreases len(line) - i
+        if shell and line[i] == "\\":
+            i += 2
+            continue
+        if line[i] == "#":
+            if i > 0 and not blank(line[i - 1]) and (yaml or (shell and line[i - 1] not in ";&|()")):
+                i += 1
+                continue
+            return ScannedLine(i, nesting)
+        if part_at(line, i, "\"\"\"") or part_at(line, i, "'''"):
+            end = find_part(line, line[i:i + 3], i + 3)
+            if end < 0:
+                break
+            i = end + 3
+        elif line[i] == "\"" or line[i] == "'":
+            i = quoted_end(line, i)
+        else:
+            if line[i] in "([":
+                nesting += 1
+            elif line[i] in ")]":
+                nesting = max(0, nesting - 1)
+            i += 1
+    return ScannedLine(-1, nesting)
+
+def diagnostic_at(line: list[u8], at: int) -> bool:
+    return part_at(line, at - 2, "  #! ") and len(trimmed(line[:at])) > 0 and len(trimmed(line[at + 3:])) > 0
+
+def marked(path: list[u8], source: list[u8], mut out: list[Note]):
+    lines: list[list[u8]] = []
+    split_lines(source, lines)
+    for i, line in enumerate(lines):
+        at = scan_line(path, line, 0).comment
+        if diagnostic_at(line, at):
+            out.append(Note(i + 1, trimmed(line[at + 3:])))
+
+def errors_in(printed: list[u8], mut out: list[Note]):
+    lines: list[list[u8]] = []
+    split_lines(printed, lines)
+    for i in range(len(lines) - 1):
+        if starts_with(lines[i], "error: ") and starts_with(lines[i + 1], "  --> "):
+            where = lines[i + 1].copy()
+            last = -1
+            before = -1
+            for j in range(len(where)):
+                if where[j] == ":":
+                    before = last
+                    last = j
+            if before >= 0:
+                line = number(where[before + 1:last])
+                if line >= 0 and number(where[last + 1:len(where)]) >= 0:
+                    out.append(Note(line, lines[i][7:len(lines[i])]))
+
+def start(argv: list[list[u8]], mut out: list[u8], seconds: int, megabytes: int) -> int:
+    full = ["env".copy(), "ASAN_OPTIONS=detect_leaks=0:exitcode=66".copy()]
+    for a in argv:
+        full.append(a.copy())
+    status = run_within(full, out, seconds, megabytes)
+    return status
+
+def check_rejections(program: list[u8], file: list[u8], seconds: int, mut problems: list[u8]) -> int:
+    diverges
+    source: list[u8] = []
+    if not read_file(file, source):
+        say(problems, "  can't read the file\n")
+        return 0
+    want: list[Note] = []
+    marked(file, source, want)
+    printed: list[u8] = []
+    status = start([program.copy(), "check".copy(), file.copy()], printed, seconds, 0)
+    got: list[Note] = []
+    errors_in(printed, got)
+    for w in want:
+        found = False
+        for g in got:
+            if g.line == w.line and find_part(g.text, w.text, 0) >= 0:
+                found = True
+        if not found:
+            say(problems, "  line ")
+            say_int(problems, w.line)
+            say(problems, ": expected `")
+            say(problems, w.text)
+            say(problems, "`, got ")
+            any = False
+            for g in got:
+                if g.line == w.line:
+                    any = True
+                    say(problems, "`")
+                    say(problems, g.text)
+                    say(problems, "` ")
+            if not any:
+                say(problems, "nothing")
+            problems.append("\n")
+    for g in got:
+        expected = False
+        for w in want:
+            if w.line == g.line:
+                expected = True
+        if not expected:
+            say(problems, "  line ")
+            say_int(problems, g.line)
+            say(problems, ": unexpected `")
+            say(problems, g.text)
+            say(problems, "`\n")
+    if status != 1:
+        say(problems, "  exit status ")
+        say_int(problems, status)
+        problems.append("\n")
+        say(problems, tail(printed, 2000))
+    return len(want)
+
+def proof_success(printed: list[u8], second: bool) -> bool:
+    prefix = "proofs ok: "
+    suffix = " declarations\n"
+    if second:
+        prefix = ""
+        suffix = " accepted, 0 rejected\n"
+    if len(printed) <= len(prefix) + len(suffix):
+        return False
+    if not starts_with(printed, prefix) or not ends_with(printed, suffix):
+        return False
+    return number(printed[len(prefix):len(printed) - len(suffix)]) > 0
+
+def accepts(program: list[u8], file: list[u8], seconds: int, mut printed: list[u8]) -> bool:
+    status = start([program.copy(), "check".copy(), file.copy()], printed, seconds, 0)
+    return status == 0 and proof_success(printed, False)
+
+class Rng:
+    state: int
+    invariant 0 < self.state < 2147483647
+
+    def next(mut self) -> int:
+        self.state = self.state * 48271 % 2147483647
+        return self.state
+
+    def below(mut self, n: int) -> int:
+        requires n > 0
+        r = self.next()
+        return (r // 8) % n
+
+    def chance(mut self, percent: int) -> bool:
+        r = self.below(100)
+        return r < percent
+
+def seeded(seed: int) -> Rng:
+    rng = Rng(max(seed, 0) % 2147483646 + 1)
+    for i in range(8):
+        rng.next()
+    return rng
+
+def words(s: list[u8]) -> list[list[u8]]:
+    out: list[list[u8]] = []
+    start = 0
+    for i in range(len(s) + 1):
+        if i == len(s) or s[i] == " ":
+            if i > start:
+                out.append(s[start:i])
+            start = i + 1
+    return out
+
+def in_dir(dir: list[u8], names: list[u8], mut out: list[list[u8]]):
+    for name in words(names):
+        path = dir.copy()
+        path.append("/")
+        say(path, name)
+        say(path, ".para")
+        out.append(path)
+
+def kernel_parts() -> list[list[u8]]:
+    return words("term eval show check inductive syntax main")
+
+def build_program(files: list[list[u8]], flags: list[u8], c_path: list[u8], program: list[u8]) -> bool:
+    argv = ["stage0/target/release/stage0".copy()]
+    for f in files:
+        argv.append(f.copy())
+    source: list[u8] = []
+    status = run(argv, source)
+    if status != 0:
+        return False
+    if not write_file(c_path, source):
+        return False
+    argv = words("clang -w -pthread")
+    for flag in words(flags):
+        argv.append(flag.copy())
+    argv.append(c_path.copy())
+    argv.append("-o".copy())
+    argv.append(program.copy())
+    printed: list[u8] = []
+    status = run(argv, printed)
+    return status == 0
+
+def brief(s: list[u8], n: int) -> list[u8]:
+    out: list[u8] = []
+    for ch in trimmed(s):
+        if len(out) < n:
+            if not blank(ch):
+                out.append(ch)
+            elif len(out) > 0 and out[len(out) - 1] != " ":
+                out.append(" ")
+    return out

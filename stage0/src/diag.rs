@@ -1,4 +1,3 @@
-//! Error messages with source excerpts.
 use crate::ast::Span;
 
 #[derive(Clone, Debug)]

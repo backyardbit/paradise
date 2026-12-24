@@ -1,0 +1,296 @@
+inductive False : Prop
+inductive True : Prop
+| intro : True
+inductive And (A B : Prop) : Prop
+| intro : A -> B -> And A B
+inductive Or (A B : Prop) : Prop
+| inl : A -> Or A B
+| inr : B -> Or A B
+inductive Exists (A : Type) (P : A -> Prop) : Prop
+| intro (a : A) (h : P a) : Exists A P
+inductive Eq (A : Type) (a : A) : A -> Prop
+| refl : Eq A a a
+inductive Eq_1 (A : Type 1) (a : A) : A -> Prop
+| refl : Eq_1 A a a
+inductive Nat : Type
+| zero : Nat
+| succ : Nat -> Nat
+inductive Bool : Type
+| false : Bool
+| true : Bool
+inductive Unit : Type
+| star : Unit
+inductive List (A : Type) : Type
+| nil : List A
+| cons : A -> List A -> List A
+inductive Vec (A : Type) : Nat -> Type
+| nil : Vec A Nat.zero
+| cons (n : Nat) (x : A) (xs : Vec A n) : Vec A (Nat.succ n)
+inductive Sub (A : Type) (P : A -> Prop) : Type
+| mk (a : A) (h : P a) : Sub A P
+inductive Le (n : Nat) : Nat -> Prop
+| refl : Le n n
+| step (m : Nat) (h : Le n m) : Le n (Nat.succ m)
+inductive Acc (A : Type) (R : A -> A -> Prop) : A -> Prop
+| intro (x : A) (h : (y : A) -> R y x -> Acc A R y) : Acc A R x
+
+def one : Nat := Nat.succ Nat.zero
+def two : Nat := Nat.succ one
+def three : Nat := Nat.succ two
+def add (m n : Nat) : Nat := Nat.rec[Type] (fun (k : Nat) => Nat) m (fun (k : Nat) (sum : Nat) => Nat.succ sum) n
+def Not (A : Prop) : Prop := A -> False
+def Fn (A B : Type) : Type := A -> B
+def Ignore (A : Type) (a : A) : Type := Nat
+
+inductive Curry : Prop
+| mk : (Curry -> False) -> Curry                                          #! `Curry` isn't strictly positive here
+inductive Negative : Type
+| mk : (Negative -> Nat) -> Negative                                      #! `Negative` isn't strictly positive here
+inductive Twice : Type
+| mk : ((Twice -> Bool) -> Bool) -> Twice                                 #! `Twice` isn't strictly positive here
+inductive Later : Type
+| base : Later
+| mk : Nat -> (Later -> Later) -> Later                                   #! `Later` isn't strictly positive here
+inductive Deep : Type
+| mk : (Nat -> Deep -> Nat) -> Deep                                       #! `Deep` isn't strictly positive here
+inductive Predicate : Type 1
+| mk : (Predicate -> Prop) -> Predicate                                   #! `Predicate` isn't strictly positive here
+inductive Binder : Type
+| mk (f : Binder -> Binder) : Binder                                      #! `Binder` isn't strictly positive here
+inductive WithParam (A : Type) : Type
+| mk : (WithParam A -> A) -> WithParam A                                  #! `WithParam` isn't strictly positive here
+inductive Indexed : Nat -> Type
+| mk (n : Nat) : (Indexed n -> Nat) -> Indexed (Nat.succ n)               #! `Indexed` isn't strictly positive here
+inductive DependentResult : Type
+| mk : (b : Bool) -> (DependentResult -> Bool) -> DependentResult         #! `DependentResult` isn't strictly positive here
+
+inductive Nested : Type
+| mk : List Nested -> Nested                                              #! `Nested` isn't strictly positive here
+inductive NestedResult : Type
+| mk : (Nat -> List NestedResult) -> NestedResult                         #! `NestedResult` isn't strictly positive here
+inductive Hidden : Type
+| mk : Fn Hidden Nat -> Hidden                                            #! `Hidden` isn't strictly positive here
+inductive HiddenResult : Type
+| mk : Fn Nat HiddenResult -> HiddenResult                                #! `HiddenResult` isn't strictly positive here
+inductive InLet : Type
+| mk : (let T : Type := InLet in T) -> InLet                              #! `InLet` isn't strictly positive here
+inductive InRedex : Type
+| mk : (fun (T : Type) => Nat) InRedex -> InRedex                         #! `InRedex` isn't strictly positive here
+inductive InProof : Prop
+| mk : Not InProof -> InProof                                             #! `InProof` isn't strictly positive here
+inductive InExists : Prop
+| mk : Or InExists True -> InExists                                       #! `InExists` isn't strictly positive here
+
+inductive SelfIndex : Type -> Type
+| mk : SelfIndex (SelfIndex Nat)                                          #! `SelfIndex` can't be used in its own indices
+inductive SelfIndexArgument : Type -> Type
+| base : SelfIndexArgument Nat
+| mk : SelfIndexArgument (SelfIndexArgument Nat) -> SelfIndexArgument Nat   #! `SelfIndexArgument` can't be used in its own indices
+inductive SelfIndexFunction : Type -> Type
+| mk : (Nat -> SelfIndexFunction (SelfIndexFunction Nat)) -> SelfIndexFunction Nat    #! `SelfIndexFunction` can't be used in its own indices
+inductive OtherParameter (A : Type) : Type
+| mk : OtherParameter Nat                                                 #! `OtherParameter` must get its own parameters, unchanged
+inductive OtherParameterArgument (A : Type) : Type
+| base : OtherParameterArgument A
+| mk : OtherParameterArgument Nat -> OtherParameterArgument A             #! `OtherParameterArgument` must get its own parameters, unchanged
+inductive GrowingParameter (A : Type) : Type
+| mk : GrowingParameter (List A) -> GrowingParameter A                    #! `GrowingParameter` must get its own parameters, unchanged
+inductive SwappedParameters (A B : Type) : Type
+| mk : A -> B -> SwappedParameters B A                                    #! `SwappedParameters` must get its own parameters, unchanged
+inductive ShadowedParameter (A : Type) : Type 1
+| mk (B : Type) (A : Type) : ShadowedParameter A                          #! `ShadowedParameter` must get its own parameters, unchanged
+inductive ArgumentForParameter (A : Type) : Type
+| mk (n : Nat) (x : A) : ArgumentForParameter (Ignore A x)                #! `ArgumentForParameter` must get its own parameters, unchanged
+inductive ParameterInFunction (A : Type) : Type
+| mk : (Nat -> ParameterInFunction Nat) -> ParameterInFunction A          #! `ParameterInFunction` must get its own parameters, unchanged
+
+inductive Other : Type
+| mk : Nat                                                                #! `Other`, with all of its arguments, is what a constructor of `Other` must produce
+inductive OtherFunction : Type
+| mk : OtherFunction -> Nat                                               #! `OtherFunction`, with all of its arguments, is what a constructor of `OtherFunction` must produce
+inductive TooFew (A : Type) : Nat -> Type
+| mk : TooFew A                                                           #! `TooFew`, with all of its arguments, is what a constructor of `TooFew` must produce
+inductive NoArguments (A : Type) : Type
+| mk : NoArguments                                                        #! `NoArguments`, with all of its arguments, is what a constructor of `NoArguments` must produce
+inductive TooMany : Type
+| mk : TooMany Nat                                                        #! `TooMany`, with all of its arguments, is what a constructor of `TooMany` must produce
+inductive Computed : Type
+| mk : (fun (T : Type) => T) Computed                                     #! `Computed`, with all of its arguments, is what a constructor of `Computed` must produce
+inductive ByLet : Type
+| mk : let T : Type := ByLet in T                                         #! `ByLet`, with all of its arguments, is what a constructor of `ByLet` must produce
+inductive ASort : Type 1
+| mk : Type                                                               #! `ASort`, with all of its arguments, is what a constructor of `ASort` must produce
+inductive AValue : Type
+| mk : Nat.zero                                                           #! `AValue`, with all of its arguments, is what a constructor of `AValue` must produce
+inductive WrongIndex : Nat -> Type
+| mk : WrongIndex Bool.true                                               #! expected `Bool.true` to have type `Nat`, but its type is `Bool`
+inductive WrongArgument : Type
+| mk : Nat.zero -> WrongArgument                                          #! expected a type, but `Nat.zero` has type `Nat`
+inductive UsesItsConstructor : Type
+| first : UsesItsConstructor
+| second : Ignore UsesItsConstructor UsesItsConstructor.first -> UsesItsConstructor   #! a constructor's type can't use the other constructors of its type
+inductive UsesItsRecursor : Type
+| mk : UsesItsRecursor.rec[Type] -> UsesItsRecursor                       #! a type's recursor can't be used before the type has been declared
+inductive ItsRecursorAsResult : Type
+| mk : ItsRecursorAsResult.rec[Type]                                      #! with all of its arguments, is what a constructor of `ItsRecursorAsResult` must produce
+
+inductive NotASort : Nat                                                  #! an inductive type must be declared in `Prop` or `Type`
+inductive NotASortEither : Nat -> Nat                                     #! an inductive type must be declared in `Prop` or `Type`
+inductive NotAType : Nat.zero                                             #! expected a type, but `Nat.zero` has type `Nat`
+inductive BadParameter (n : Nat.zero) : Type                              #! expected a type, but `Nat.zero` has type `Nat`
+inductive BadIndex : Nat.zero -> Type                                     #! expected a type, but `Nat.zero` has type `Nat`
+def Kind : Type 1 := Type
+inductive SortByDefinition : Kind                                         #! an inductive type must be declared in `Prop` or `Type`
+inductive SortByLet : let K : Type 1 := Type in K                         #! an inductive type must be declared in `Prop` or `Type`
+inductive TooHigh : Type 1000000                                          #! this universe level is too large
+
+inductive Big : Type
+| mk : Type -> Big                                                        #! this constructor takes a `Type`, which is in `Type 1`, and that is too large for a type in `Type`
+inductive BigPair : Type
+| mk (A : Type) (a : A) : BigPair                                         #! which is in `Type 1`, and that is too large for a type in `Type`
+inductive BigParameter (A : Type 1) : Type
+| mk : A -> BigParameter A                                                #! this constructor takes a `A`, which is in `Type 1`, and that is too large for a type in `Type`
+inductive BigFunction : Type
+| mk : (Type -> Nat) -> BigFunction                                       #! which is in `Type 1`, and that is too large for a type in `Type`
+inductive BigRecursive : Type
+| mk : (Type -> BigRecursive) -> BigRecursive                             #! which is in `Type 1`, and that is too large for a type in `Type`
+inductive BigLater : Type
+| mk : Nat -> (Nat -> Type) -> BigLater                                   #! this constructor takes a `Nat -> Type`, which is in `Type 1`, and that is too large for a type in `Type`
+inductive BigHigher : Type 1
+| mk : Type 1 -> BigHigher                                                #! which is in `Type 2`, and that is too large for a type in `Type 1`
+inductive BigIndexed : Nat -> Type
+| mk (n : Nat) (P : Vec Type n) : BigIndexed n                            #! expected `Type` to have type `Type`, but its type is `Type 1`
+inductive BigIndexedToo : Nat -> Type
+| mk (n : Nat) (P : Nat -> Type) : BigIndexedToo n                        #! which is in `Type 1`, and that is too large for a type in `Type`
+
+def which (A B : Prop) (h : Or A B) : Bool := Or.rec[Type] A B (fun (x : Or A B) => Bool) (fun (a : A) => Bool.true) (fun (b : B) => Bool.false) h   #! `Or` is a proposition, so `Or.rec` can only compute into `Prop`, not `Type`
+def witness (A : Type) (P : A -> Prop) (h : Exists A P) : A := Exists.rec[Type] A P (fun (x : Exists A P) => A) (fun (a : A) (p : P a) => a) h     #! `Exists` is a proposition, so `Exists.rec` can only compute into `Prop`, not `Type`
+def cast (A B : Type) (h : Eq_1 Type A B) (a : A) : B := Eq_1.rec[Type] Type A (fun (C : Type) (e : Eq_1 Type A C) => C) a B h                      #! `Eq_1` is a proposition, so `Eq_1.rec` can only compute into `Prop`, not `Type`
+def transport (n m : Nat) (h : Eq Nat n m) (v : Vec Nat n) : Vec Nat m := Eq.rec[Type] Nat n (fun (k : Nat) (e : Eq Nat n k) => Vec Nat k) v m h   #! `Eq` is a proposition, so `Eq.rec` can only compute into `Prop`, not `Type`
+def and_to_type (A B : Prop) (h : And A B) : Nat := And.rec[Type] A B (fun (x : And A B) => Nat) (fun (a : A) (b : B) => Nat.zero) h               #! `And` is a proposition, so `And.rec` can only compute into `Prop`, not `Type`
+def true_to_type (h : True) : Nat := True.rec[Type] (fun (x : True) => Nat) Nat.zero h                                                             #! `True` is a proposition, so `True.rec` can only compute into `Prop`, not `Type`
+def steps (n m : Nat) (h : Le n m) : Nat := Le.rec[Type] n (fun (k : Nat) (x : Le n k) => Nat) Nat.zero (fun (k : Nat) (x : Le n k) (r : Nat) => Nat.succ r) m h   #! `Le` is a proposition, so `Le.rec` can only compute into `Prop`, not `Type`
+def acc_recursion (A : Type) (R : A -> A -> Prop) (x : A) (h : Acc A R x) : Nat := Acc.rec[Type] A R (fun (z : A) (a : Acc A R z) => Nat) (fun (z : A) (k : (y : A) -> R y z -> Acc A R y) (r : (y : A) -> R y z -> Nat) => Nat.zero) x h   #! `Acc` is a proposition, so `Acc.rec` can only compute into `Prop`, not `Type`
+def to_a_type (h : True) : Type := True.rec[Type 1] (fun (x : True) => Type) Nat h                                                                 #! `True` is a proposition, so `True.rec` can only compute into `Prop`, not `Type 1`
+def unapplied_recursor (A B : Prop) : Nat := (fun (x : Nat) => x) (Or.rec[Type 2] A B)                                                             #! `Or` is a proposition, so `Or.rec` can only compute into `Prop`, not `Type 2`
+
+def motive_into_data (A B : Prop) (h : Or A B) : Bool := Or.rec[Prop] A B (fun (x : Or A B) => Bool) (fun (a : A) => Bool.true) (fun (b : B) => Bool.false) h   #! expected `Bool` to have type `Prop`, but its type is `Type`
+def motive_too_low (n : Nat) : Nat := Nat.rec[Prop] (fun (k : Nat) => Nat) Nat.zero (fun (k : Nat) (r : Nat) => r) n                               #! to have type `Prop`, but its type is `Type`
+def motive_too_high (n : Nat) : Nat := Nat.rec[Type 1] (fun (k : Nat) => Nat) Nat.zero (fun (k : Nat) (r : Nat) => r) n                            #! to have type `Type 1`, but its type is `Type`
+theorem motive_is_a_proof (n : Nat) : True := Nat.rec[Type] (fun (k : Nat) => True) True.intro (fun (k : Nat) (r : True) => r) n                   #! to have type `Type`, but its type is `Prop`
+def empty_motive (h : False) : Nat := False.rec[Type 1] (fun (x : False) => Nat) h                                                                 #! to have type `Type 1`, but its type is `Type`
+def level_too_large (n : Nat) : Nat := Nat.rec[Type 1000000] (fun (k : Nat) => Nat) Nat.zero (fun (k : Nat) (r : Nat) => r) n                      #! this universe level is too large
+
+def no_sort (n : Nat) : Nat := Nat.rec (fun (k : Nat) => Nat) Nat.zero (fun (k : Nat) (r : Nat) => r) n              #! expected the sort that the recursor computes into, as in `Nat.rec[Type]`
+def not_a_sort (n : Nat) : Nat := Nat.rec[Nat] (fun (k : Nat) => Nat) Nat.zero (fun (k : Nat) (r : Nat) => r) n      #! expected `Prop` or `Type`
+def no_bracket (n : Nat) : Nat := Nat.rec[Type (fun (k : Nat) => Nat) Nat.zero (fun (k : Nat) (r : Nat) => r) n      #! expected `]`
+def no_such_type (n : Nat) : Nat := Int.rec[Type] (fun (k : Nat) => Nat) Nat.zero (fun (k : Nat) (r : Nat) => r) n   #! there is no `Int.rec`
+def not_inductive (n : Nat) : Nat := add.rec[Type] (fun (k : Nat) => Nat) Nat.zero (fun (k : Nat) (r : Nat) => r) n  #! there is no `add.rec`
+def of_a_constructor (n : Nat) : Nat := Nat.zero.rec[Type] n                                                         #! there is no `Nat.zero.rec`
+def Nat.fold.rec : Nat := Nat.zero                                                                                   #! names that end in `.rec` are for recursors
+inductive Reserved : Type
+| rec : Reserved                                                                                                     #! names that end in `.rec` are for recursors
+inductive Reserved.rec : Type                                                                                        #! names that end in `.rec` are for recursors
+
+def no_motive (n : Nat) : Nat := Nat.rec[Type] Nat.zero (fun (k : Nat) (r : Nat) => r) n                             #! expected `Nat.zero` to have type `Nat -> Type`, but its type is `Nat`
+def cases_swapped (n : Nat) : Nat := Nat.rec[Type] (fun (k : Nat) => Nat) (fun (k : Nat) (r : Nat) => r) Nat.zero n  #! to have type `Nat`, but its type is `Nat -> Nat -> Nat`
+def no_result_argument (n : Nat) : Nat := Nat.rec[Type] (fun (k : Nat) => Nat) Nat.zero (fun (k : Nat) => k) n       #! expected `k` to have type `Nat -> Nat`, but its type is `Nat`
+def wrong_result_type (n : Nat) : Bool := Nat.rec[Type] (fun (k : Nat) => Nat) Nat.zero (fun (k : Nat) (r : Nat) => r) n   #! to have type `Bool`, but its type is `Nat`
+def wrong_case_type (n : Nat) : Nat := Nat.rec[Type] (fun (k : Nat) => Nat) Bool.true (fun (k : Nat) (r : Nat) => r) n     #! expected `Bool.true` to have type `Nat`, but its type is `Bool`
+def wrong_value (b : Bool) : Nat := Nat.rec[Type] (fun (k : Nat) => Nat) Nat.zero (fun (k : Nat) (r : Nat) => r) b         #! expected `b` to have type `Nat`, but its type is `Bool`
+def no_parameter (xs : List Nat) : Nat := List.rec[Type] (fun (l : List Nat) => Nat) Nat.zero (fun (x : Nat) (rest : List Nat) (r : Nat) => r) xs   #! to have type `Type`, but its type is `List Nat -> Type`
+def no_index (v : Vec Nat two) : Nat := Vec.rec[Type] Nat (fun (k : Nat) (w : Vec Nat k) => Nat) Nat.zero (fun (k : Nat) (x : Nat) (xs : Vec Nat k) (r : Nat) => r) v   #! expected `v` to have type `Nat`
+def wrong_index (v : Vec Nat two) : Nat := Vec.rec[Type] Nat (fun (k : Nat) (w : Vec Nat k) => Nat) Nat.zero (fun (k : Nat) (x : Nat) (xs : Vec Nat k) (r : Nat) => r) three v   #! expected `v` to have type `Vec Nat (Nat.succ (Nat.succ (Nat.succ Nat.zero)))`
+def motive_without_index (v : Vec Nat two) : Nat := Vec.rec[Type] Nat (fun (w : Vec Nat two) => Nat) Nat.zero (fun (k : Nat) (x : Nat) (xs : Vec Nat k) (r : Nat) => r) two v   #! but a function that takes a `Nat` is expected
+theorem induction_without_step (n : Nat) : Eq Nat (add Nat.zero n) n := Nat.rec[Prop] (fun (k : Nat) => Eq Nat (add Nat.zero k) k) (Eq.refl Nat Nat.zero) (fun (k : Nat) (ih : Eq Nat (add Nat.zero k) k) => ih) n   #! to have type
+theorem induction_wrong_base (n : Nat) : Eq Nat (add Nat.zero n) n := Nat.rec[Prop] (fun (k : Nat) => Eq Nat (add Nat.zero k) k) (Eq.refl Nat one) (fun (k : Nat) (ih : Eq Nat (add Nat.zero k) k) => Eq.rec[Prop] Nat (add Nat.zero k) (fun (j : Nat) (e : Eq Nat (add Nat.zero k) j) => Eq Nat (Nat.succ (add Nat.zero k)) (Nat.succ j)) (Eq.refl Nat (Nat.succ (add Nat.zero k))) k ih) n   #! to have type
+theorem dependent_motive_ignored (A : Type) (a b : A) (h : Eq A a b) : Eq A b a := Eq.rec[Prop] A a (fun (c : A) (e : Eq A a c) => Eq A c a) (Eq.refl A b) b h   #! to have type `Eq A a a`, but its type is `Eq A b b`
+
+def no_constructor_parameter : List Nat := List.cons Nat.zero (List.nil Nat)                                         #! expected `Nat.zero` to have type `Type`, but its type is `Nat`
+def wrong_constructor_argument : Nat := Nat.succ Bool.true                                                           #! expected `Bool.true` to have type `Nat`, but its type is `Bool`
+def mixed_list : List Nat := List.cons Nat Nat.zero (List.cons Bool Bool.true (List.nil Bool))                       #! to have type `List Nat`, but its type is `List Bool`
+def wrong_length : Vec Nat three := Vec.cons Nat one Nat.zero (Vec.cons Nat Nat.zero Nat.zero (Vec.nil Nat))         #! to have type `Vec Nat (Nat.succ (Nat.succ (Nat.succ Nat.zero)))`
+def wrong_length_inside : Vec Nat two := Vec.cons Nat one Nat.zero (Vec.nil Nat)                                     #! to have type `Vec Nat (Nat.succ Nat.zero)`, but its type is `Vec Nat Nat.zero`
+def bare_constructor : Nat := Nat.succ                                                                               #! to have type `Nat`, but its type is `Nat -> Nat`
+def bare_type : List := List.nil Nat                                                                                 #! expected a type, but `List` has type `Type -> Type`
+def unqualified : Nat := zero                                                                                        #! there is no `zero`
+def a_type_is_not_a_proposition : Prop := Nat                                                                        #! to have type `Prop`, but its type is `Type`
+def a_proposition_is_not_a_type : Type := True                                                                       #! to have type `Type`, but its type is `Prop`
+def equality_of_proofs (h : True) : Prop := Eq True h True.intro                                                     #! expected `True` to have type `Type`, but its type is `Prop`
+theorem data_as_theorem : Nat := Nat.zero                                                                            #! a theorem must state a proposition, but `Nat` is in `Type`
+def proof_missing : Sub Nat (fun (n : Nat) => Le n two) := Sub.mk Nat (fun (n : Nat) => Le n two) three (Le.refl three)   #! to have type `Le (Nat.succ (Nat.succ (Nat.succ Nat.zero))) (Nat.succ (Nat.succ Nat.zero))`
+
+inductive Copy : Type
+| zero : Copy
+| succ : Copy -> Copy
+def same_shape (n : Nat) : Copy := n                                                                                 #! expected `n` to have type `Copy`, but its type is `Nat`
+def same_constructor_name : Copy := Nat.zero                                                                         #! to have type `Copy`, but its type is `Nat`
+theorem types_differ (R : Type -> Prop) (r : R Nat) : R Copy := r                                                    #! to have type `R Copy`, but its type is `R Nat`
+
+theorem zero_is_one : Eq Nat Nat.zero one := Eq.refl Nat Nat.zero                                                    #! to have type
+theorem two_plus_two_is_three : Eq Nat (add two two) three := Eq.refl Nat three                                      #! to have type
+theorem true_is_false : Eq Bool Bool.true Bool.false := Eq.refl Bool Bool.true                                       #! to have type
+theorem everything_is_zero (n : Nat) : Eq Nat n Nat.zero := Eq.refl Nat n                                            #! to have type
+theorem succ_is_nothing (n : Nat) : Eq Nat (Nat.succ n) n := Eq.refl Nat n                                           #! to have type
+theorem numbers_are_equal (a b : Nat) : Eq Nat a b := Eq.refl Nat a                                                  #! to have type `Eq Nat a b`, but its type is `Eq Nat a a`
+theorem lists_are_equal (xs ys : List Nat) : Eq (List Nat) xs ys := Eq.refl (List Nat) xs                            #! to have type
+theorem functions_are_equal (f g : Nat -> Nat) : Eq (Nat -> Nat) f g := Eq.refl (Nat -> Nat) f                       #! to have type
+theorem types_are_equal : Eq_1 Type Nat Bool := Eq_1.refl Type Nat                                                   #! to have type
+theorem type_families_are_equal : Eq_1 (Type -> Type) List (fun (A : Type) => Nat) := Eq_1.refl (Type -> Type) List  #! to have type
+theorem parameters_are_equal : Eq_1 Type (List Nat) (List Bool) := Eq_1.refl Type (List Nat)                         #! to have type
+theorem indices_are_equal : Eq_1 Type (Vec Nat one) (Vec Nat two) := Eq_1.refl Type (Vec Nat one)                    #! to have type
+theorem propositions_are_equal : Eq_1 Prop True False := Eq_1.refl Prop True                                         #! to have type
+theorem or_is_and (A B : Prop) : Eq_1 Prop (Or A B) (And A B) := Eq_1.refl Prop (Or A B)                             #! to have type
+theorem statements_are_equal (n : Nat) : Eq_1 Prop (Le n one) (Le n two) := Eq_1.refl Prop (Le n one)                #! to have type
+theorem constructors_are_equal (n : Nat) : Eq (List Nat) (List.nil Nat) (List.cons Nat n (List.nil Nat)) := Eq.refl (List Nat) (List.nil Nat)   #! to have type
+theorem values_with_proofs_are_equal (P : Nat -> Prop) (h1 : P one) (h2 : P two) : Eq (Sub Nat P) (Sub.mk Nat P one h1) (Sub.mk Nat P two h2) := Eq.refl (Sub Nat P) (Sub.mk Nat P one h1)   #! to have type
+theorem recursor_levels_are_equal (R : (False -> Type) -> Prop) (r : R (False.rec[Type 1] (fun (x : False) => Type))) : R (fun (x : False) => Nat) := r   #! to have type
+
+inductive Empty : Type
+inductive W (A : Type) (B : A -> Type) : Type
+| sup (a : A) (f : B a -> W A B) : W A B
+def Branch (b : Bool) : Type := Bool.rec[Type 1] (fun (x : Bool) => Type) Empty Unit b
+def WNat : Type := W Bool Branch
+def wzero : WNat := W.sup Bool Branch Bool.false (fun (e : Empty) => Empty.rec[Type] (fun (x : Empty) => WNat) e)
+def wsucc (n : WNat) : WNat := W.sup Bool Branch Bool.true (fun (u : Unit) => n)
+def to_nat (w : WNat) : Nat := W.rec[Type] Bool Branch (fun (x : WNat) => Nat) (fun (a : Bool) (f : Branch a -> WNat) (r : Branch a -> Nat) => Bool.rec[Type] (fun (b : Bool) => (Branch b -> Nat) -> Nat) (fun (g : Empty -> Nat) => Nat.zero) (fun (g : Unit -> Nat) => Nat.succ (g Unit.star)) a r) w
+theorem to_nat_off_by_one : Eq Nat (to_nat (wsucc (wsucc wzero))) three := Eq.refl Nat three                         #! to have type
+theorem to_nat_forgets (w : WNat) : Eq Nat (to_nat (wsucc w)) (to_nat w) := Eq.refl Nat (to_nat w)                   #! to have type
+def wrong_branches : WNat := W.sup Bool Branch Bool.false (fun (u : Unit) => wzero)                                  #! takes a `Unit`, but a function that takes a `Empty` is expected
+def branches_swapped (w : WNat) : Nat := W.rec[Type] Bool Branch (fun (x : WNat) => Nat) (fun (a : Bool) (f : Branch a -> WNat) (r : Branch a -> Nat) => Bool.rec[Type] (fun (b : Bool) => (Branch b -> Nat) -> Nat) (fun (g : Unit -> Nat) => Nat.succ (g Unit.star)) (fun (g : Empty -> Nat) => Nat.zero) a r) w   #! takes a `Unit -> Nat`, but a function that takes a `Empty -> Nat` is expected
+inductive Family : Nat -> Type
+| any (n : Nat) : Family n
+| all (f : (m : Nat) -> Bool -> Family (add m m)) : Family Nat.zero
+def weigh (n : Nat) (x : Family n) : Nat := Family.rec[Type] (fun (k : Nat) (y : Family k) => Nat) (fun (k : Nat) => k) (fun (f : (m : Nat) -> Bool -> Family (add m m)) (r : (m : Nat) -> Bool -> Nat) => add (r one Bool.true) (r two Bool.false)) n x
+theorem weigh_wrong : Eq Nat (weigh Nat.zero (Family.all (fun (m : Nat) (b : Bool) => Family.any (add m m)))) three := Eq.refl Nat three   #! to have type
+def wrong_family_index : Family Nat.zero := Family.all (fun (m : Nat) (b : Bool) => Family.any m)                    #! to have type `Family (
+def results_with_wrong_type (n : Nat) (x : Family n) : Nat := Family.rec[Type] (fun (k : Nat) (y : Family k) => Nat) (fun (k : Nat) => k) (fun (f : (m : Nat) -> Bool -> Family (add m m)) (r : (m : Nat) -> Nat) => r one) n x   #! takes a `Nat -> Nat`, but a function that takes a `Nat -> Bool -> Nat` is expected
+
+theorem zero_add (n : Nat) : Eq Nat (add Nat.zero n) n := Eq.refl Nat n                                              #! to have type
+theorem add_comm (m n : Nat) : Eq Nat (add m n) (add n m) := Eq.refl Nat (add m n)                                   #! to have type
+theorem succ_add (m n : Nat) : Eq Nat (add (Nat.succ m) n) (Nat.succ (add m n)) := Eq.refl Nat (add (Nat.succ m) n)  #! to have type
+
+theorem unit_has_one_value (u : Unit) : Eq Unit u Unit.star := Eq.refl Unit u                                        #! to have type
+theorem units_are_equal (u v : Unit) : Eq Unit u v := Eq.refl Unit u                                                 #! to have type
+theorem pairs_are_rebuilt (A : Type) (P : A -> Prop) (s : Sub A P) (R : Sub A P -> Prop) (r : R s) : R (Sub.rec[Type] A P (fun (x : Sub A P) => Sub A P) (fun (a : A) (h : P a) => Sub.mk A P a h) s) := r   #! to have type
+
+theorem from_nothing : False := False.rec[Prop] (fun (x : False) => False) True.intro                                #! expected `True.intro` to have type `False`, but its type is `True`
+theorem from_true : False := True.rec[Prop] (fun (x : True) => False) True.intro True.intro                          #! expected `True.intro` to have type `False`, but its type is `True`
+theorem one_is_zero_so : False := Eq.rec[Prop] Nat Nat.zero (fun (k : Nat) (e : Eq Nat Nat.zero k) => Nat.rec[Type] (fun (j : Nat) => Prop) True (fun (j : Nat) (r : Prop) => False) k) True.intro one (Eq.refl Nat Nat.zero)   #! to have type
+theorem empty_has_a_constructor : False := False.intro                                                               #! there is no `False.intro`
+theorem by_itself : False := by_itself                                                                               #! there is no `by_itself`
+theorem excluded_middle (A : Prop) : Or A (Not A) := Or.inl A (Not A) (fun (a : A) => a)                             #! to have type `A`, but its type is `A -> A`
+theorem a_witness_from_nothing : Exists Nat (fun (n : Nat) => Eq Nat (Nat.succ n) Nat.zero) := Exists.intro Nat (fun (n : Nat) => Eq Nat (Nat.succ n) Nat.zero) Nat.zero (Eq.refl Nat Nat.zero)   #! to have type
+
+inductive Nat : Type                                                      #! `Nat` is already defined
+inductive one : Type                                                      #! `one` is already defined
+def Clash.first : Nat := Nat.zero
+inductive Clash : Type
+| first : Clash                                                           #! `Clash.first` is already defined
+inductive Repeated : Type
+| same : Repeated
+| same : Repeated                                                         #! `Repeated.same` is already defined
+def Bool.true : Bool := Bool.false                                        #! `Bool.true` is already defined
+def gone : Repeated := Repeated.same                                      #! there is no `Repeated`
+def gone_recursor : Type 1 := Curry.rec[Prop]                             #! there is no `Curry.rec`
+def gone_constructor : Nat := Later.base                                  #! there is no `Later.base`

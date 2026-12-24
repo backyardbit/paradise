@@ -1,0 +1,107 @@
+def id (A : Type) (x : A) : A := x
+def id_1 (A : Type 1) (x : A) : A := x
+def Eq (A : Type) (a b : A) : Prop := (P : A -> Prop) -> P a -> P b
+theorem refl (A : Type) (a : A) : Eq A a a := fun (P : A -> Prop) (h : P a) => h
+def Eq_1 (A : Type 1) (a b : A) : Prop := (P : A -> Prop) -> P a -> P b
+theorem refl_1 (A : Type 1) (a : A) : Eq_1 A a a := fun (P : A -> Prop) (h : P a) => h
+def True : Prop := (P : Prop) -> P -> P
+def False : Prop := (P : Prop) -> P
+theorem trivial : True := fun (P : Prop) (p : P) => p
+
+def type_in_type : Type := Type                                   #! to have type `Type`, but its type is `Type 1`
+def type_in_type_1 : Type 1 := Type 1                             #! to have type `Type 1`, but its type is `Type 2`
+def prop_in_prop : Prop := Prop                                   #! to have type `Prop`, but its type is `Type`
+def too_low : Type := Type 3                                      #! but its type is `Type 4`
+def too_high : Type 5 := Type                                     #! but its type is `Type 1`
+def functions_of_types : Type := Type -> Type                     #! but its type is `Type 1`
+def polymorphic_is_large : Type := (A : Type) -> A -> A           #! but its type is `Type 1`
+def not_a_proposition : Prop := (A : Type) -> A                   #! but its type is `Type 1`
+def proposition_is_no_type (P : Prop) : Type := P                 #! to have type `Type`, but its type is `Prop`
+def type_is_no_proposition (A : Type) : Prop := A                 #! to have type `Prop`, but its type is `Type`
+def no_lifting (A : Type) : Type 1 := A                           #! to have type `Type 1`, but its type is `Type`
+def no_lowering (A : Type 1) : Type := A                          #! to have type `Type`, but its type is `Type 1`
+def proposition_type (P : Prop) : Type := (p : P) -> P            #! to have type `Type`, but its type is `Prop`
+def false_is_no_type : Type := (P : Prop) -> P                    #! to have type `Type`, but its type is `Prop`
+def predicates_are_large : Prop := Prop -> Prop                   #! to have type `Prop`, but its type is `Type`
+def argument_in_wrong_universe : Type 1 := id Type                #! expected `Type` to have type `Type`
+def apply_to_itself : (A : Type 1) -> A -> A := id_1 ((A : Type 1) -> A -> A) id_1    #! to have type `Type 1`, but its type is `Type 2`
+def level_too_large : Type 1000001 := Type 1000000                #! this universe level is too large
+def level_much_too_large : Type := Type 99999999999999999999999999999999      #! this universe level is too large
+def level_at_the_limit : Type := Type 999999                      #! but its type is `Type 1000000`
+
+def U : Type := (X : Type) -> (((X -> Prop) -> Prop) -> X) -> (X -> Prop) -> Prop      #! but its type is `Type 1`
+def U_1 : Type 1 := (X : Type) -> (((X -> Prop) -> Prop) -> X) -> (X -> Prop) -> Prop
+def sigma (s : U_1) : (U_1 -> Prop) -> Prop := s U_1 (fun (t : (U_1 -> Prop) -> Prop) => t)     #! expected `U_1` to have type `Type`, but its type is `Type 1`
+
+theorem states_a_type : Type 1 := Type                            #! a theorem must state a proposition, but `Type 1` is in `Type 2`
+theorem states_data (A : Type) : A -> A := fun (x : A) => x       #! a theorem must state a proposition
+
+def applies_a_value (A : Type) (a : A) : A := a a                 #! `a` has type `A`, which isn't a function type
+def applies_a_sort : Type 1 := Type Type                          #! `Type` has type `Type 1`, which isn't a function type
+def too_many_arguments (A : Type) (f : A -> A) (a : A) : A := f a a       #! `f a` has type `A`, which isn't a function type
+def too_few_arguments (A : Type) (f : A -> A -> A) (a : A) : A := f a     #! expected `f a` to have type `A`, but its type is `A -> A`
+def wrong_argument (A B : Type) (f : A -> B) (b : B) : B := f b           #! expected `b` to have type `A`, but its type is `B`
+def wrong_result (A B : Type) (f : A -> B) (a : A) : A := f a             #! expected `f a` to have type `A`, but its type is `B`
+def wrong_parameter (A B : Type) : A -> A := fun (x : B) => x             #! takes a `B`, but a function that takes a `A` is expected
+def wrong_body (A B : Type) (b : B) : A -> A := fun (x : A) => b          #! expected `b` to have type `A`, but its type is `B`
+def function_for_a_value (A : Type) (a : A) : A := fun (x : A) => x       #! to have type `A`, but its type is `A -> A`
+def value_for_a_function (A : Type) (a : A) : A -> A := a                 #! expected `a` to have type `A -> A`, but its type is `A`
+def value_as_type (A : Type) (a : A) : a := a                             #! expected a type, but `a` has type `A`
+def value_as_domain (A : Type) (a : A) : Type := a -> A                   #! expected a type, but `a` has type `A`
+def value_as_result (A : Type) (a : A) : Type := A -> a                   #! expected a type, but `a` has type `A`
+def value_as_parameter (A : Type) (a : A) : A := (fun (x : a) => x) a     #! expected a type, but `a` has type `A`
+def function_as_type : Type 1 := (x : id) -> Type                         #! expected a type, but `id` has type `(A : Type) -> A -> A`
+def let_of_wrong_type (A B : Type) (a : A) : A := let b : B := a in a     #! expected `a` to have type `B`, but its type is `A`
+def let_without_type (A : Type) (a : A) : A := let b : a := a in a        #! expected a type, but `a` has type `A`
+def let_wrong_body (A B : Type) (a : A) : B := let b : A := a in b        #! expected `b` to have type `B`, but its type is `A`
+def let_is_not_a_function (A : Type) (a : A) (f : A -> A) : A := (let g : A -> A := f in a) a     #! which isn't a function type
+def dependent_mismatch (A : Type) (B : A -> Type) (a b : A) (x : B a) : B b := x          #! expected `x` to have type `B b`, but its type is `B a`
+def wrong_family (A : Type) (B C : A -> Type) (f : (x : A) -> B x) (a : A) : C a := f a   #! to have type `C a`, but its type is `B a`
+def inner_scope (A B : Type) (f : A -> B) : B -> B := fun (x : B) => f x  #! expected `x` to have type `A`, but its type is `B`
+def proof_of_another (P Q : Prop) (p : P) : Q := p                        #! expected `p` to have type `Q`, but its type is `P`
+def proof_as_proposition (P : Prop) (p : P) : Prop := p                   #! expected `p` to have type `Prop`, but its type is `P`
+def other_domain (A B C : Type) (f : A -> C) : B -> C := f                #! to have type `B -> C`, but its type is `A -> C`
+def other_parameter (A B C : Type) (c : C) : A -> C := fun (x : B) => c   #! takes a `B`, but a function that takes a `A` is expected
+def other_result (A B C : Type) (f : A -> B) : A -> C := f                #! to have type `A -> C`, but its type is `A -> B`
+
+def swapped_in_type (A : Type) (R : A -> A -> Type) (f : (x : A) -> (y : A) -> R x y) : (x : A) -> (y : A) -> R y x := f          #! to have type
+def inner_for_outer (P : Prop) (R : Prop -> Prop -> Type) (f : (Q : Prop) -> R Q P) : (Q : Prop) -> R Q Q := f                    #! to have type
+def outer_for_inner (P : Prop) (R : Prop -> Prop -> Type) (f : (Q : Prop) -> R Q Q) : (Q : Prop) -> R Q P := f                    #! to have type
+def inner_for_outer_value (A : Type) (a : A) (R : A -> A -> Type) (g : (h : A -> A) -> R (h a) (h a)) (f : (x : A) -> R x a) : R a a -> (x : A) -> R x x := fun (r : R a a) => f       #! to have type
+def function_captures (A : Type) (a : A) (R : (A -> A) -> Type) (r : R (fun (x : A) => a)) : R (fun (x : A) => x) := r           #! to have type
+def function_captures_deep (A : Type) (R : (A -> A -> A) -> Type) (r : R (fun (x y : A) => x)) : R (fun (x y : A) => y) := r     #! to have type
+def let_captures (A : Type) (a b : A) (R : A -> Type) (r : R (let c : A := a in b)) : R a := r                                   #! to have type `R a`, but its type is `R b`
+def under_let (A : Type) (a : A) (R : (A -> A) -> Type) (r : R (fun (x : A) => let y : A := a in x)) : R (fun (x : A) => a) := r   #! to have type
+
+theorem two_values (A : Type) (a b : A) : Eq A a b := refl A a            #! but its type is `(P : A -> Prop) -> P a -> P a`
+theorem two_functions (A : Type) (f g : A -> A) : Eq (A -> A) f g := refl (A -> A) f      #! P f -> P f
+theorem two_parameters (A : Type) : Eq (A -> A -> A) (fun (x y : A) => x) (fun (x y : A) => y) := refl (A -> A -> A) (fun (x y : A) => x)   #! to have type
+theorem two_propositions (P Q : Prop) : Eq Prop P Q := refl Prop P        #! P P -> P P
+theorem two_types (A B : Type) : Eq_1 Type A B := refl_1 Type A           #! P A -> P A
+theorem two_sorts : Eq_1 (Type 1) Type Prop := refl_1 (Type 1) Type       #! to have type
+theorem true_is_not_false : Eq Prop True False := refl Prop True          #! to have type
+theorem wrapped_differently (A : Type) (f g : A -> A) : Eq (A -> A) (fun (x : A) => f x) g := refl (A -> A) f      #! to have type
+theorem argument_order (A : Type) (f : A -> A -> A) : Eq (A -> A -> A) f (fun (x y : A) => f y x) := refl (A -> A -> A) f       #! to have type
+theorem function_types (A B : Type) : Eq_1 Type (A -> B) (B -> A) := refl_1 Type (A -> B)       #! to have type
+theorem dependent_types (A : Type) (B : A -> Type) (a b : A) : Eq_1 Type (B a) (B b) := refl_1 Type (B a)          #! to have type
+
+theorem data_from_proofs (P : Prop) (A : Type) (f g : P -> A) : Eq (P -> A) f g := refl (P -> A) f                #! to have type
+theorem data_next_to_proofs (A : Type) (P : Prop) (f : P -> A -> A) (p : P) (a b : A) : Eq A (f p a) (f p b) := refl A (f p a)     #! to have type
+theorem proofs_of_two_propositions (P Q : Prop) (R : P -> Prop) (p : P) (q : Q) (h : R p) : R q := h              #! expected `q` to have type `P`, but its type is `Q`
+theorem a_proposition_is_not_a_proof (R : Prop -> Prop) (h : R True) : R False := h      #! expected `h` to have type `R ((P : Prop) -> P)`, but its type is `R ((P : Prop) -> P -> P)`
+
+def Num : Type 1 := (A : Type) -> (A -> A) -> A -> A
+def zero : Num := fun (A : Type) (f : A -> A) (x : A) => x
+def succ (n : Num) : Num := fun (A : Type) (f : A -> A) (x : A) => f (n A f x)
+def add (m n : Num) : Num := fun (A : Type) (f : A -> A) (x : A) => m A f (n A f x)
+def two : Num := succ (succ zero)
+def four : Num := succ (succ two)
+def five : Num := succ four
+theorem two_plus_two_is_five : Eq_1 Num (add two two) five := refl_1 Num four             #! to have type
+theorem zero_is_one : Eq_1 Num zero (succ zero) := refl_1 Num zero                        #! to have type
+theorem add_commutes_by_computation (m n : Num) : Eq_1 Num (add m n) (add n m) := refl_1 Num (add m n)     #! to have type
+theorem five_is_four : Eq_1 Num (let n : Num := five in n) four := refl_1 Num five        #! to have type
+
+theorem computed_propositions_differ (X : (U : Type) -> U) (R : Prop -> Prop) (r : R (X Prop)) : R True := r   #! but its type is `R (X Prop)`
+theorem computed_data_differs (X : (U : Type 1) -> U) (R : X Type -> Prop) (a b : X Type) (r : R a) : R b := r   #! to have type `R b`, but its type is `R a`
+theorem applied_propositions_differ (X : (U : Type) -> U) (R : Prop -> Prop) (r : R (X (Prop -> Prop) True)) : R (X (Prop -> Prop) (X Prop)) := r   #! to have type

@@ -1,0 +1,62 @@
+) Type                                              #! expected `def`, `theorem` or `inductive`
+def good : Type 1 := Type
+
+def : Type 1 := Type                                #! expected a name
+def fun : Type 1 := Type                            #! expected a name
+def Type : Type 1 := Type                           #! expected a name
+def no_colon Type 1 := Type                         #! expected `:` and a type
+def no_type : := Type                               #! expected a term
+def no_value : Type 1                               #! expected `:=` and a value
+def equals_sign : Type 1 = Type                     #! unexpected character
+def no_term : Type 1 :=                             #! expected a term
+def open_bracket : Type 1 := (Type                  #! expected `)`
+def close_bracket : Type 1 := Type)                 #! expected the next declaration
+def bare_parameter : Type -> Type := fun x => x     #! expected a parameter, as in `fun (x : A) => x`
+def no_arrow : Type -> Type := fun (x : Type) x     #! expected `=>`
+def no_body : Type -> Type := fun (x : Type) =>     #! expected a term
+def let_no_type : Type 1 := let x := Type in x      #! expected `:` and a type, as in `let x : A := v in t`
+def let_no_value : Type 1 := let x : Type 1 in x    #! expected `:=`
+def let_no_in : Type 1 := let x : Type 1 := Type    #! expected `in`
+def binder_no_arrow : Type 1 := (A : Type) A        #! expected `->`
+def binder_keyword (fun : Type) : Type 1 := Type    #! expected `:` and a type
+def binder_open (A : Type : Type 1 := A             #! expected `)`
+def number : Type 1 := 5                            #! expected a term
+def comma : Type 1 := Type, Type                    #! unexpected character
+def unicode : Type 1 := Type → Type                 #! unexpected character
+def unknown : Type 1 := missing                     #! there is no `missing`
+def itself : Type := itself                         #! there is no `itself`
+def out_of_scope : (A : Type) -> A -> A := fun (A : Type) (x : A) => y          #! there is no `y`
+def scope_ended : (A : Type) -> Type := A           #! there is no `A`
+def good : Type 1 := Type                           #! `good` is already defined
+def arrow_has_no_name : Type -> Type := _           #! there is no `_`
+def keyword_as_term : Type 1 := in                  #! expected a term
+
+def still_good : Type 1 := good -> good
+
+inductive                                           #! expected a name
+inductive Type : Type                               #! expected a name
+inductive NoType                                    #! expected `:` and a type
+inductive NoTypeEither :                            #! expected a term
+inductive Assigned : Type := Type                   #! expected `|` and a constructor, or the next declaration
+inductive NoConstructor : Type |                    #! expected a name
+inductive NoConstructorType : Type | mk             #! expected `:` and a type
+inductive NoConstructorTerm : Type | mk :           #! expected a term
+inductive NoBar : Type mk : NoBar                   #! there is no `mk`
+inductive TwoBars : Type | | mk : TwoBars           #! expected a name
+inductive Keyword : Type | fun : Keyword            #! expected a name
+inductive Trailing : Type | mk : Trailing )         #! expected `|` and a constructor, or the next declaration
+inductive BadBinder (A Type) : Type                 #! expected `:` and a type
+inductive BadCharacter : Type | mk : BadCharacter ;  #! unexpected character
+inductive UnknownName : Type | mk : Missing         #! there is no `Missing`
+inductive Itself.rec : Type                         #! names that end in `.rec` are for recursors
+inductive Fine : Type | a : Fine | b : Fine -> Fine
+def bar_in_term : Fine := Fine.a | Fine.a           #! expected the next declaration
+def bracket_in_term : Fine := Fine.a [ Fine.a ]     #! expected the next declaration
+def recursor_alone : Type := Fine.rec               #! expected the sort that the recursor computes into, as in `Nat.rec[Type]`
+def recursor_empty : Type := Fine.rec[]             #! expected `Prop` or `Type`
+def recursor_level : Type := Fine.rec[1]            #! expected `Prop` or `Type`
+def recursor_open : Type := Fine.rec[Type           #! expected `]`
+def recursor_big : Type := Fine.rec[Type 1000000]   #! this universe level is too large
+def recursor_of_binder : Type 1 := (Fine.rec : Type) -> Fine.rec
+def recursor_binder_sort : Type 1 := (Fine.rec : Type) -> Fine.rec[Type]   #! expected the next declaration
+def dotted (x.y : Type) : Type := x.y

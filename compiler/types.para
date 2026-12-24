@@ -1,11 +1,9 @@
-# The table of types. Equal types have equal ids.
-
 type TypeId = int
 
-TY_BAD = TypeId(0)      # already reported as an error, so it matches everything
+TY_BAD = TypeId(0)
 TY_NONE = TypeId(1)
 TY_BOOL = TypeId(2)
-TY_MATH = TypeId(3)     # the unbounded integers of contracts
+TY_MATH = TypeId(3)
 TY_STR = TypeId(4)
 TY_I8 = TypeId(5)
 TY_I16 = TypeId(6)
@@ -15,7 +13,7 @@ TY_U8 = TypeId(9)
 TY_U16 = TypeId(10)
 TY_U32 = TypeId(11)
 TY_U64 = TypeId(12)
-TY_BYTES = TypeId(13)   # list[u8]
+TY_BYTES = TypeId(13)
 
 K_BAD = 0
 K_NONE = 1
@@ -25,12 +23,13 @@ K_STR = 4
 K_INT = 5
 K_LIST = 6
 K_CLASS = 7
-K_NEW = 8               # a distinct type
+K_NEW = 8
+K_ENUM = 9
 
 class TypeInfo:
     kind: int
-    elem: TypeId        # of a list, or the base of a distinct type
-    ref: int            # which class or distinct type
+    elem: TypeId
+    ref: int
     bits: int
     signed: bool
 
@@ -46,7 +45,6 @@ def first_types() -> list[TypeInfo]:
         integer(16, True), integer(32, True), integer(64, True), integer(8, False), integer(16, False),
         integer(32, False), integer(64, False), TypeInfo(K_LIST, TY_U8, 0, 0, False)]
 
-# Whether every value of integer type `a` is also a value of `b`.
 def widens(a: TypeInfo, b: TypeInfo) -> bool:
     if a.signed == b.signed:
         return a.bits <= b.bits
